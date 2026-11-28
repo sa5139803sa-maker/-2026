@@ -1,6 +1,7 @@
 import { Platform } from "react-native";
 import * as SQLite from "expo-sqlite";
 import type { SQLiteDatabase } from "expo-sqlite";
+import { androidOfflinePayloadCipher } from "@/lib/offline/secure-payload-cipher";
 import {
   assertSyncBatchLimit,
   validateSyncEventEnvelope,
@@ -108,6 +109,7 @@ export type OfflineOutboxEvent = SyncEventEnvelope & {
 
 export type OfflinePayloadCipher = {
   encrypt(plaintext: string): Promise<string>;
+  decrypt(ciphertext: string): Promise<string>;
 };
 
 export type ClaimedOutboxEvent = SyncEventEnvelope & {
@@ -168,7 +170,7 @@ function fromRow(row: OutboxRow): ClaimedOutboxEvent {
  */
 export async function enqueueOfflineEvent(
   event: OfflineOutboxEvent,
-  payloadCipher: OfflinePayloadCipher,
+  payloadCipher: OfflinePayloadCipher = androidOfflinePayloadCipher,
 ): Promise<string> {
   validateSyncEventEnvelope(event);
   if (!payloadCipher || typeof payloadCipher.encrypt !== "function") {
@@ -491,4 +493,21 @@ export async function getOfflineOutboxStatusCounts(organizationId: string): Prom
     organizationId,
   );
   return Object.fromEntries(rows.map((row) => [row.status, row.total]));
+}
+
+
+/** Decrypt an outbox event only immediately before its authorized sync handler. */
+export async function decryptOfflineOutboxPayload(
+  payloadCiphertext: string,
+  payloadCipher: OfflinePayloadCipher = androidOfflinePayloadCipher,
+): Promise<unknown> {
+  if (typeof payloadCiphertext !== "string" || !payloadCiphertext.startsWith("v1:")) {
+    throw new TypeError("Offline payload ciphertext format is invalid.");
+  }
+  const plaintext = await payloadCipher.decrypt(payloadCiphertext);
+  try {
+    return JSON.parse(plaintext) as unknown;
+  } catch {
+    throw new Error("Decrypted offline payload is not valid JSON.");
+  }
 }
