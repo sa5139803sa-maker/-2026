@@ -248,3 +248,60 @@ td .subline { display: block; margin-top: 4px; color: var(--muted); font-size: 1
 .subscriber-filter-form .field input, .subscriber-filter-form .field select { height:44px; }
 @media (max-width: 760px) { .subscriber-filter-form { grid-template-columns:1fr 1fr; } }
 @media (max-width: 480px) { .subscriber-filter-form { grid-template-columns:1fr; } }
+
+
+/* Subscriber management */
+.subscriber-management { display:grid; gap:16px; }
+.subscriber-create-card, .subscriber-directory { padding:18px; }
+.subscriber-create-form { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:13px; align-items:end; }
+.subscriber-create-form .field { min-width:0; }
+.subscriber-create-form input, .subscriber-create-form select,
+.subscriber-edit-form input, .subscriber-edit-form select,
+.subscriber-reassign-form input, .subscriber-reassign-form select { min-width:0; width:100%; }
+.subscriber-create-submit { display:flex; align-items:end; }
+.subscriber-create-submit .primary-button { min-height:43px; }
+.subscriber-directory-filters { display:grid; grid-template-columns:minmax(220px,2fr) minmax(150px,1fr); gap:12px; max-width:620px; margin-bottom:14px; }
+.search-input-wrap { position:relative; display:flex; align-items:center; }
+.search-input-wrap > svg { position:absolute; inset-inline-start:12px; color:var(--muted); pointer-events:none; }
+.search-input-wrap input { padding-inline-start:36px; width:100%; }
+.subscriber-records { display:grid; gap:10px; }
+.subscriber-record { border:1px solid var(--border); border-radius:13px; padding:14px; background:var(--surface); }
+.subscriber-record-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.subscriber-record-main { display:flex; align-items:center; gap:12px; min-width:0; }
+.subscriber-record-main > div:last-child { display:grid; gap:4px; min-width:0; }
+.subscriber-record-main strong { overflow-wrap:anywhere; }
+.subscriber-number { display:grid; place-items:center; min-width:46px; height:42px; padding:0 7px; border-radius:11px; background:var(--subtle); color:var(--brand); font-size:12px; font-weight:800; }
+.subscriber-record-meta { display:flex; flex-wrap:wrap; gap:8px 20px; margin:12px 0; color:var(--muted); font-size:11px; }
+.subscriber-record-meta b { color:var(--text); font-weight:650; }
+.subscriber-edit-details { border-top:1px solid var(--border); padding-top:10px; }
+.subscriber-edit-details summary { cursor:pointer; color:var(--brand); font-size:12px; font-weight:700; }
+.subscriber-action-grid { display:grid; grid-template-columns:1.4fr 1.2fr auto; gap:12px; align-items:start; padding-top:14px; }
+.subscriber-edit-form, .subscriber-reassign-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; align-items:end; }
+.subscriber-edit-form .field:first-of-type { grid-column:1 / -1; }
+.subscriber-edit-form button, .subscriber-reassign-form button { min-height:40px; justify-self:start; }
+.subscriber-archive-form { display:flex; align-items:end; height:100%; }
+.danger-button { min-height:40px; display:inline-flex; align-items:center; justify-content:center; gap:7px; border:1px solid #e1b8b8; border-radius:9px; background:#fff7f7; color:#a42a2a; padding:0 12px; font-size:11px; font-weight:700; cursor:pointer; }
+.danger-button:disabled { opacity:.5; cursor:not-allowed; }
+.inline-muted { display:flex; align-items:center; gap:7px; color:var(--muted); font-size:11px; margin-top:12px; }
+.field-error { color:#a42a2a; font-size:10px; line-height:1.7; }
+.field-hint { grid-column:1 / -1; color:var(--muted); font-size:10px; }
+@media (max-width: 1050px) {
+  .subscriber-action-grid { grid-template-columns:1fr 1fr; }
+  .subscriber-archive-form { grid-column:1 / -1; }
+}
+@media (max-width: 760px) {
+  .subscriber-create-form { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .subscriber-action-grid { grid-template-columns:1fr; }
+  .subscriber-edit-form, .subscriber-reassign-form { grid-template-columns:1fr 1fr; }
+  .subscriber-archive-form { grid-column:auto; }
+}
+@media (max-width: 520px) {
+  .subscriber-create-card, .subscriber-directory { padding:13px; }
+  .subscriber-create-form, .subscriber-directory-filters,
+  .subscriber-edit-form, .subscriber-reassign-form { grid-template-columns:1fr; }
+  .subscriber-create-submit { grid-column:1; }
+  .subscriber-create-submit .primary-button { width:100%; }
+  .subscriber-record-meta { display:grid; grid-template-columns:1fr 1fr; }
+  .subscriber-record-heading { align-items:flex-start; }
+  .subscriber-number { min-width:40px; height:38px; }
+}
