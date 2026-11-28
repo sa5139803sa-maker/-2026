@@ -79,6 +79,108 @@ export async function updateOrganizationPumpStatus(formData: FormData): Promise<
   redirectWithMessage("تم تحديث حالة الغطاس.", "success");
 }
 
+export async function createOrganizationBranch(formData: FormData): Promise<void> {
+  const profile = await requireWebRole("manager");
+  if (!profile.organization_id) {
+    redirectWithMessage("لا يوجد نطاق مؤسسة مرتبط بهذا الحساب.", "error", "/organization/branches");
+  }
+
+  const pumpId = String(formData.get("pumpId") ?? "").trim();
+  const name = String(formData.get("name") ?? "").trim();
+  const rawCode = String(formData.get("code") ?? "").trim().toUpperCase();
+  const sortOrder = Number(formData.get("sortOrder") ?? 0);
+
+  if (!isValidUuid(pumpId) || name.length < 2 || name.length > 80
+      || (rawCode && !/^[A-Z0-9_-]{1,30}$/.test(rawCode))
+      || !Number.isSafeInteger(sortOrder) || sortOrder < 0 || sortOrder > 10000) {
+    redirectWithMessage("تحقق من الغطاس واسم التفرّع والرمز والترتيب.", "error", "/organization/branches");
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const { data: pump, error: pumpError } = await supabase
+    .from("pumps")
+    .select("id")
+    .eq("id", pumpId)
+    .eq("organization_id", profile.organization_id)
+    .maybeSingle();
+  if (pumpError || !pump) {
+    redirectWithMessage("الغطاس المختار لا يتبع مؤسستك.", "error", "/organization/branches");
+  }
+
+  const { error } = await supabase.from("branches").insert({
+    pump_id: pumpId,
+    name,
+    code: rawCode || null,
+    sort_order: sortOrder,
+    is_active: true,
+  });
+  if (error) {
+    console.error("organization branch creation failed", error);
+    redirectWithMessage(
+      error.code === "23505"
+        ? "اسم التفرّع أو رمزه مستخدم بالفعل لهذا الغطاس."
+        : "تعذر إنشاء التفرّع. تحقق من البيانات والصلاحيات.",
+      "error",
+      "/organization/branches",
+    );
+  }
+
+  revalidatePath("/organization/branches");
+  revalidatePath("/organization/subscribers");
+  redirectWithMessage("تم إنشاء التفرّع.", "success", "/organization/branches");
+}
+
+export async function updateOrganizationBranch(formData: FormData): Promise<void> {
+  const profile = await requireWebRole("manager");
+  if (!profile.organization_id) {
+    redirectWithMessage("لا يوجد نطاق مؤسسة مرتبط بهذا الحساب.", "error", "/organization/branches");
+  }
+
+  const branchId = String(formData.get("branchId") ?? "").trim();
+  const name = String(formData.get("name") ?? "").trim();
+  const rawCode = String(formData.get("code") ?? "").trim().toUpperCase();
+  const sortOrder = Number(formData.get("sortOrder") ?? 0);
+  const isActive = formData.get("isActive") === "on";
+
+  if (!isValidUuid(branchId) || name.length < 2 || name.length > 80
+      || (rawCode && !/^[A-Z0-9_-]{1,30}$/.test(rawCode))
+      || !Number.isSafeInteger(sortOrder) || sortOrder < 0 || sortOrder > 10000) {
+    redirectWithMessage("تحقق من اسم التفرّع ورمزه وترتيبه.", "error", "/organization/branches");
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("branches")
+    .update({
+      name,
+      code: rawCode || null,
+      sort_order: sortOrder,
+      is_active: isActive,
+    })
+    .eq("id", branchId)
+    .eq("organization_id", profile.organization_id)
+    .select("id")
+    .maybeSingle();
+
+  if (error) {
+    console.error("organization branch update failed", error);
+    redirectWithMessage(
+      error.code === "23505"
+        ? "اسم التفرّع أو رمزه مستخدم بالفعل لهذا الغطاس."
+        : "تعذر تحديث التفرّع.",
+      "error",
+      "/organization/branches",
+    );
+  }
+  if (!data) {
+    redirectWithMessage("لم يتم العثور على التفرّع ضمن مؤسستك.", "error", "/organization/branches");
+  }
+
+  revalidatePath("/organization/branches");
+  revalidatePath("/organization/subscribers");
+  redirectWithMessage("تم تحديث التفرّع.", "success", "/organization/branches");
+}
+
 export async function createOrganizationPumpAssignment(formData: FormData): Promise<void> {
   const profile = await requireWebRole("manager");
   if (!profile.organization_id) {
