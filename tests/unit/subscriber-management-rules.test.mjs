@@ -4,7 +4,7 @@ import {
   isValidSubscriberPhone,
   isValidUuid,
   normalizeSubscriberPhoneDigits,
-} from "../../lib/subscriber-management-rules.ts";
+} from "../../apps/web/lib/subscriber-management-rules.ts";
 
 test("normalizes Arabic-Indic and Persian digits in Palestinian phone entries", () => {
   assert.equal(normalizeSubscriberPhoneDigits("٠٥٩-١٢٣-٤٥٦٧"), "0591234567");
