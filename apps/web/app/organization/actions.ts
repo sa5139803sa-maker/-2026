@@ -79,6 +79,105 @@ export async function updateOrganizationPumpStatus(formData: FormData): Promise<
   redirectWithMessage("تم تحديث حالة الغطاس.", "success");
 }
 
+export async function createOrganizationPumpAssignment(formData: FormData): Promise<void> {
+  const profile = await requireWebRole("manager");
+  if (!profile.organization_id) {
+    redirectWithMessage("لا يوجد نطاق مؤسسة مرتبط بهذا الحساب.", "error", "/organization/assignments");
+  }
+
+  const pumpId = String(formData.get("pumpId") ?? "").trim();
+  const userId = String(formData.get("userId") ?? "").trim();
+  const role = String(formData.get("role") ?? "").trim();
+
+  if (!isValidUuid(pumpId) || !isValidUuid(userId)
+      || !["operator", "collector", "supervisor"].includes(role)) {
+    redirectWithMessage("اختر غطاسًا وموظفًا ودورًا صالحًا.", "error", "/organization/assignments");
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const [pumpResult, employeeResult] = await Promise.all([
+    supabase
+      .from("pumps")
+      .select("id")
+      .eq("id", pumpId)
+      .eq("organization_id", profile.organization_id)
+      .maybeSingle(),
+    supabase
+      .from("profiles")
+      .select("id,role")
+      .eq("id", userId)
+      .eq("organization_id", profile.organization_id)
+      .eq("role", role)
+      .maybeSingle(),
+  ]);
+
+  if (pumpResult.error || !pumpResult.data) {
+    redirectWithMessage("الغطاس غير موجود ضمن مؤسستك.", "error", "/organization/assignments");
+  }
+  if (employeeResult.error || !employeeResult.data) {
+    redirectWithMessage("الموظف المختار لا يملك الدور المطلوب أو لا يتبع مؤسستك.", "error", "/organization/assignments");
+  }
+
+  const { error } = await supabase.from("pump_assignments").insert({
+    organization_id: profile.organization_id,
+    pump_id: pumpId,
+    user_id: userId,
+    assignment_role: role,
+  });
+
+  if (error) {
+    console.error("pump assignment creation failed", error);
+    redirectWithMessage(
+      error.code === "23505"
+        ? "هذا الموظف معيّن بالفعل لهذا الغطاس بهذا الدور."
+        : "تعذر حفظ التكليف. تحقق من صلاحيات المؤسسة والتعيين.",
+      "error",
+      "/organization/assignments",
+    );
+  }
+
+  revalidatePath("/organization/assignments");
+  revalidatePath("/organization/subscribers");
+  redirectWithMessage("تم تعيين الموظف للغطاس.", "success", "/organization/assignments");
+}
+
+export async function deleteOrganizationPumpAssignment(formData: FormData): Promise<void> {
+  const profile = await requireWebRole("manager");
+  if (!profile.organization_id) {
+    redirectWithMessage("لا يوجد نطاق مؤسسة مرتبط بهذا الحساب.", "error", "/organization/assignments");
+  }
+
+  const assignmentId = String(formData.get("assignmentId") ?? "").trim();
+  if (!isValidUuid(assignmentId)) {
+    redirectWithMessage("معرّف التكليف غير صحيح.", "error", "/organization/assignments");
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const { error, count } = await supabase
+    .from("pump_assignments")
+    .delete({ count: "exact" })
+    .eq("id", assignmentId)
+    .eq("organization_id", profile.organization_id);
+
+  if (error) {
+    console.error("pump assignment deletion failed", error);
+    redirectWithMessage(
+      error.code === "23503"
+        ? "لا يمكن إزالة هذا التكليف قبل نقل المشتركين المسندين إلى هذا المشغّل."
+        : "تعذر إزالة التكليف.",
+      "error",
+      "/organization/assignments",
+    );
+  }
+  if (!count) {
+    redirectWithMessage("لم يتم العثور على التكليف ضمن مؤسستك.", "error", "/organization/assignments");
+  }
+
+  revalidatePath("/organization/assignments");
+  revalidatePath("/organization/subscribers");
+  redirectWithMessage("تمت إزالة التكليف.", "success", "/organization/assignments");
+}
+
 export async function createOrganizationSubscriber(formData: FormData): Promise<void> {
   const profile = await requireWebRole("manager");
   if (!profile.organization_id) {
