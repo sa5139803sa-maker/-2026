@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireWebRole } from "@/lib/auth/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { isValidSubscriberPhone, isValidUuid, normalizeSubscriberPhoneDigits } from "@/lib/subscriber-management-rules";
 
 const allowedPumpStatuses = new Set(["active", "paused", "maintenance", "inactive"]);
 
@@ -13,16 +14,6 @@ function redirectWithMessage(
   path = "/organization/pumps",
 ): never {
   redirect(`${path}?notice=${encodeURIComponent(message)}&noticeType=${kind}`);
-}
-
-function westernDigits(value: string): string {
-  return value
-    .replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
-    .replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)));
-}
-
-function validUuid(value: string): boolean {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
 
 export async function createOrganizationPump(formData: FormData): Promise<void> {
@@ -96,7 +87,7 @@ export async function createOrganizationSubscriber(formData: FormData): Promise<
 
   const fullName = String(formData.get("fullName") ?? "").trim();
   const rawPhone = String(formData.get("phone") ?? "").trim();
-  const phoneDigits = westernDigits(rawPhone).replace(/\D/g, "");
+  const phoneDigits = normalizeSubscriberPhoneDigits(rawPhone);
   const pumpId = String(formData.get("pumpId") ?? "").trim();
   const operatorId = String(formData.get("operatorId") ?? "").trim();
   const branchValue = String(formData.get("branchId") ?? "").trim();
@@ -104,7 +95,7 @@ export async function createOrganizationSubscriber(formData: FormData): Promise<
   if (fullName.length < 2 || fullName.length > 120) {
     redirectWithMessage("اسم المشترك يجب أن يكون بين حرفين و120 حرفًا.", "error", "/organization/subscribers");
   }
-  if (phoneDigits.length < 8 || phoneDigits.length > 15) {
+  if (!isValidSubscriberPhone(rawPhone)) {
     redirectWithMessage("أدخل رقم هاتف صحيحًا من 8 إلى 15 رقمًا.", "error", "/organization/subscribers");
   }
   if (!validUuid(pumpId) || !validUuid(operatorId) || (branchValue && !validUuid(branchValue))) {
@@ -151,7 +142,7 @@ export async function updateOrganizationSubscriber(formData: FormData): Promise<
 
   if (!validUuid(subscriberId) || (branchValue && !validUuid(branchValue))
       || fullName.length < 2 || fullName.length > 120
-      || phoneDigits.length < 8 || phoneDigits.length > 15) {
+      || !isValidSubscriberPhone(rawPhone)) {
     redirectWithMessage("تحقق من اسم المشترك ورقم الهاتف والتفرع.", "error", "/organization/subscribers");
   }
 
