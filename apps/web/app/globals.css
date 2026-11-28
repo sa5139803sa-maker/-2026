@@ -305,3 +305,22 @@ td .subline { display: block; margin-top: 4px; color: var(--muted); font-size: 1
   .subscriber-record-heading { align-items:flex-start; }
   .subscriber-number { min-width:40px; height:38px; }
 }
+
+
+/* Organization pump assignments */
+.pump-assignment-management { display:grid; gap:16px; }
+.pump-assignment-management > .surface-card { padding:18px; }
+.assignment-create-form { display:grid; grid-template-columns:1.1fr 1fr 1.4fr auto; gap:12px; align-items:end; }
+.assignment-create-form .primary-button { min-height:43px; white-space:nowrap; }
+.assignment-filter { max-width:360px; margin-bottom:14px; }
+.pump-assignment-management .footer-note { display:flex; align-items:center; gap:7px; }
+@media (max-width: 880px) {
+  .assignment-create-form { grid-template-columns:1fr 1fr; }
+  .assignment-create-form .primary-button { justify-self:start; }
+}
+@media (max-width: 520px) {
+  .pump-assignment-management > .surface-card { padding:13px; }
+  .assignment-create-form { grid-template-columns:1fr; }
+  .assignment-create-form .primary-button { width:100%; }
+  .pump-assignment-management .section-heading { align-items:flex-start; }
+}
