@@ -4,6 +4,7 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import {
   assertSyncBatchLimit,
   validateSyncEventEnvelope,
+  getSyncRetryDelayMs,
   type SyncEventEnvelope,
 } from "@/lib/offline/sync-protocol";
 
@@ -324,4 +325,170 @@ export async function storeOfflineSyncCursor(
     cursor,
     updatedAt,
   );
+}
+
+
+function assertCiphertext(value: string, label: string): void {
+  if (typeof value !== "string" || value.trim().length < 16) {
+    throw new TypeError(label + " must be a non-empty ciphertext.");
+  }
+}
+
+/** Persist a server conflict without replacing the local or server version. */
+export async function markOfflineEventConflict(args: {
+  eventId: string;
+  conflictId: string;
+  serverPayloadCiphertext: string;
+  serverVersion: string | null;
+  createdAt: string;
+}): Promise<boolean> {
+  if (!args.eventId.trim() || !args.conflictId.trim()
+      || !Number.isFinite(Date.parse(args.createdAt))) {
+    throw new TypeError("A conflict requires valid event IDs and a timestamp.");
+  }
+  assertCiphertext(args.serverPayloadCiphertext, "Server conflict payload");
+  const db = await getOfflineDatabase();
+  let stored = false;
+
+  await db.withTransactionAsync(async () => {
+    const local = await db.getFirstAsync<{
+      event_id: string;
+      aggregate_type: string;
+      aggregate_id: string;
+      payload_ciphertext: string;
+    }>(
+      `SELECT event_id, aggregate_type, aggregate_id, payload_ciphertext
+       FROM sync_outbox
+       WHERE event_id = ? AND status = 'in_flight'`,
+      args.eventId,
+    );
+    if (!local) return;
+
+    await db.runAsync(
+      `INSERT OR IGNORE INTO sync_conflicts (
+        conflict_id, event_id, aggregate_type, aggregate_id,
+        local_payload_ciphertext, server_payload_ciphertext,
+        server_version, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+      args.conflictId,
+      local.event_id,
+      local.aggregate_type,
+      local.aggregate_id,
+      local.payload_ciphertext,
+      args.serverPayloadCiphertext,
+      args.serverVersion,
+      args.createdAt,
+    );
+    const update = await db.runAsync(
+      `UPDATE sync_outbox
+       SET status = 'conflict', last_error_code = 'server_conflict'
+       WHERE event_id = ? AND status = 'in_flight'`,
+      args.eventId,
+    );
+    stored = update.changes === 1;
+  });
+
+  return stored;
+}
+
+/** Resolve a conflict and requeue the event only after a new payload was prepared. */
+export async function requeueResolvedOfflineConflict(args: {
+  conflictId: string;
+  nextAttemptAt: string;
+  resolvedAt: string;
+}): Promise<boolean> {
+  if (!args.conflictId.trim()
+      || !Number.isFinite(Date.parse(args.nextAttemptAt))
+      || !Number.isFinite(Date.parse(args.resolvedAt))) {
+    throw new TypeError("Conflict resolution requires valid IDs and timestamps.");
+  }
+  const db = await getOfflineDatabase();
+  let requeued = false;
+
+  await db.withTransactionAsync(async () => {
+    const conflict = await db.getFirstAsync<{ event_id: string; status: string }>(
+      "SELECT event_id, status FROM sync_conflicts WHERE conflict_id = ?",
+      args.conflictId,
+    );
+    if (!conflict || conflict.status !== "open") return;
+
+    const updateEvent = await db.runAsync(
+      `UPDATE sync_outbox
+       SET status = 'retry', next_attempt_at = ?, last_error_code = NULL
+       WHERE event_id = ? AND status = 'conflict'`,
+      args.nextAttemptAt,
+      conflict.event_id,
+    );
+    if (updateEvent.changes !== 1) return;
+
+    await db.runAsync(
+      `UPDATE sync_conflicts SET status = 'resolved', resolved_at = ?
+       WHERE conflict_id = ? AND status = 'open'`,
+      args.resolvedAt,
+      args.conflictId,
+    );
+    requeued = true;
+  });
+
+  return requeued;
+}
+
+/**
+ * Recover interrupted in-flight records after an app crash/restart. They are
+ * never considered synced; they return to retry with bounded exponential delay.
+ */
+export async function recoverInterruptedOutboxEvents(args: {
+  now: string;
+  staleBefore: string;
+  maximumRows?: number;
+}): Promise<number> {
+  if (!Number.isFinite(Date.parse(args.now)) || !Number.isFinite(Date.parse(args.staleBefore))) {
+    throw new TypeError("Recovery requires valid timestamps.");
+  }
+  const maximumRows = args.maximumRows ?? 100;
+  assertSyncBatchLimit(maximumRows);
+  const db = await getOfflineDatabase();
+  let recovered = 0;
+
+  await db.withTransactionAsync(async () => {
+    const rows = await db.getAllAsync<{
+      event_id: string;
+      attempt_count: number;
+    }>(
+      `SELECT event_id, attempt_count FROM sync_outbox
+       WHERE status = 'in_flight' AND created_at <= ?
+       ORDER BY created_at ASC, event_id ASC LIMIT ?`,
+      args.staleBefore,
+      maximumRows,
+    );
+
+    for (const row of rows) {
+      const nextAttemptAt = new Date(
+        Date.parse(args.now) + getSyncRetryDelayMs(Math.max(1, row.attempt_count)),
+      ).toISOString();
+      const update = await db.runAsync(
+        `UPDATE sync_outbox
+         SET status = 'retry', next_attempt_at = ?, last_error_code = 'interrupted_before_ack'
+         WHERE event_id = ? AND status = 'in_flight'`,
+        nextAttemptAt,
+        row.event_id,
+      );
+      recovered += update.changes;
+    }
+  });
+
+  return recovered;
+}
+
+/** Count current local state for a small sync-status indicator in the app. */
+export async function getOfflineOutboxStatusCounts(organizationId: string): Promise<Record<string, number>> {
+  if (!organizationId.trim()) throw new TypeError("Organization ID is required.");
+  const db = await getOfflineDatabase();
+  const rows = await db.getAllAsync<{ status: string; total: number }>(
+    `SELECT status, count(*) AS total
+     FROM sync_outbox WHERE organization_id = ?
+     GROUP BY status`,
+    organizationId,
+  );
+  return Object.fromEntries(rows.map((row) => [row.status, row.total]));
 }
