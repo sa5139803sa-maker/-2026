@@ -55,7 +55,7 @@ export async function updateOrganizationPumpStatus(formData: FormData): Promise<
 
   const pumpId = String(formData.get("pumpId") ?? "").trim();
   const status = String(formData.get("status") ?? "").trim();
-  if (!validUuid(pumpId) || !allowedPumpStatuses.has(status)) {
+  if (!isValidUuid(pumpId) || !allowedPumpStatuses.has(status)) {
     redirectWithMessage("بيانات تحديث الغطاس غير صحيحة.", "error");
   }
 
@@ -98,7 +98,7 @@ export async function createOrganizationSubscriber(formData: FormData): Promise<
   if (!isValidSubscriberPhone(rawPhone)) {
     redirectWithMessage("أدخل رقم هاتف صحيحًا من 8 إلى 15 رقمًا.", "error", "/organization/subscribers");
   }
-  if (!validUuid(pumpId) || !validUuid(operatorId) || (branchValue && !validUuid(branchValue))) {
+  if (!isValidUuid(pumpId) || !isValidUuid(operatorId) || (branchValue && !isValidUuid(branchValue))) {
     redirectWithMessage("اختر الغطاس والمشغّل المسؤول، وتأكد من صحة التفرع.", "error", "/organization/subscribers");
   }
 
@@ -137,10 +137,10 @@ export async function updateOrganizationSubscriber(formData: FormData): Promise<
   const subscriberId = String(formData.get("subscriberId") ?? "").trim();
   const fullName = String(formData.get("fullName") ?? "").trim();
   const rawPhone = String(formData.get("phone") ?? "").trim();
-  const phoneDigits = westernDigits(rawPhone).replace(/\D/g, "");
+  const phoneDigits = normalizeSubscriberPhoneDigits(rawPhone);
   const branchValue = String(formData.get("branchId") ?? "").trim();
 
-  if (!validUuid(subscriberId) || (branchValue && !validUuid(branchValue))
+  if (!isValidUuid(subscriberId) || (branchValue && !isValidUuid(branchValue))
       || fullName.length < 2 || fullName.length > 120
       || !isValidSubscriberPhone(rawPhone)) {
     redirectWithMessage("تحقق من اسم المشترك ورقم الهاتف والتفرع.", "error", "/organization/subscribers");
@@ -181,7 +181,7 @@ export async function archiveOrganizationSubscriber(formData: FormData): Promise
     redirectWithMessage("لا يوجد نطاق مؤسسة مرتبط بهذا الحساب.", "error", "/organization/subscribers");
   }
   const subscriberId = String(formData.get("subscriberId") ?? "").trim();
-  if (!validUuid(subscriberId)) {
+  if (!isValidUuid(subscriberId)) {
     redirectWithMessage("معرّف المشترك غير صحيح.", "error", "/organization/subscribers");
   }
 
@@ -213,7 +213,7 @@ export async function reassignOrganizationSubscriberOperator(formData: FormData)
   const subscriberId = String(formData.get("subscriberId") ?? "").trim();
   const operatorId = String(formData.get("operatorId") ?? "").trim();
   const reason = String(formData.get("reason") ?? "").trim();
-  if (!validUuid(subscriberId) || !validUuid(operatorId) || reason.length < 2 || reason.length > 240) {
+  if (!isValidUuid(subscriberId) || !isValidUuid(operatorId) || reason.length < 2 || reason.length > 240) {
     redirectWithMessage("اختر المشغّل الجديد وأدخل سببًا من حرفين إلى 240 حرفًا.", "error", "/organization/subscribers");
   }
 
