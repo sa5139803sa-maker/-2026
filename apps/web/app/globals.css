@@ -260,7 +260,7 @@ td .subline { display: block; margin-top: 4px; color: var(--muted); font-size: 1
 .subscriber-reassign-form input, .subscriber-reassign-form select { min-width:0; width:100%; }
 .subscriber-create-submit { display:flex; align-items:end; }
 .subscriber-create-submit .primary-button { min-height:43px; }
-.subscriber-directory-filters { display:grid; grid-template-columns:minmax(220px,2fr) minmax(150px,1fr); gap:12px; max-width:620px; margin-bottom:14px; }
+.subscriber-directory-filters { display:grid; grid-template-columns:minmax(220px,2fr) minmax(150px,1fr) minmax(150px,1fr); gap:12px; max-width:860px; margin-bottom:14px; }
 .search-input-wrap { position:relative; display:flex; align-items:center; }
 .search-input-wrap > svg { position:absolute; inset-inline-start:12px; color:var(--muted); pointer-events:none; }
 .search-input-wrap input { padding-inline-start:36px; width:100%; }
