@@ -35,7 +35,7 @@ export default async function OrganizationSubscribersPage({
     (() => {
       let builder = supabase
         .from("subscribers")
-        .select("id,subscriber_number,full_name,phone,pump_id,branch_id,is_active,weekly_quota_minutes,default_weekday")
+        .select("id,subscriber_number,full_name,phone,pump_id,branch_id,is_active")
         .eq("organization_id", profile.organization_id)
         .order("subscriber_number", { ascending: true })
         .limit(500);
@@ -110,7 +110,7 @@ export default async function OrganizationSubscribersPage({
       <section className="surface-card">
         <div className="table-wrap">
           <table>
-            <thead><tr><th>المشترك</th><th>الهاتف</th><th>الغطاس</th><th>التفرع</th><th>الحصة الأسبوعية</th><th>الحالة</th></tr></thead>
+            <thead><tr><th>المشترك</th><th>الهاتف</th><th>الغطاس</th><th>التفرع</th><th>الحالة</th></tr></thead>
             <tbody>
               {subscribers.map((subscriber) => (
                 <tr key={subscriber.id}>
@@ -118,11 +118,11 @@ export default async function OrganizationSubscribersPage({
                   <td dir="ltr">{maskPhone(subscriber.phone)}</td>
                   <td>{subscriber.pump_id ? pumpNames.get(subscriber.pump_id) ?? "غير محدد" : "غير محدد"}</td>
                   <td>{subscriber.branch_id ? branchNames.get(subscriber.branch_id) ?? "—" : "—"}</td>
-                  <td>{subscriber.weekly_quota_minutes ? `${subscriber.weekly_quota_minutes} دقيقة` : "غير محددة"}</td>
+                  
                   <td><span className={`pump-status ${subscriber.is_active ? "pump-status-active" : ""}`}>{subscriber.is_active ? "نشط" : "غير نشط"}</span></td>
                 </tr>
               ))}
-              {subscribers.length === 0 ? <tr><td colSpan={6}>لا توجد نتائج مطابقة للبحث.</td></tr> : null}
+              {subscribers.length === 0 ? <tr><td colSpan={5}>لا توجد نتائج مطابقة للبحث.</td></tr> : null}
             </tbody>
           </table>
         </div>
