@@ -141,3 +141,33 @@ export function validateCollectionAllocations(
     unallocatedMinor: collectionAmountMinor - allocatedMinor,
   };
 }
+
+
+/** Reverse an approved balanced journal by swapping every debit and credit. */
+export function createReversalJournalLines(
+  originalLines: readonly JournalLineInput[],
+): JournalLineInput[] {
+  validateBalancedJournal(originalLines);
+  return originalLines.map((line) => ({
+    accountId: line.accountId,
+    debitMinor: line.creditMinor,
+    creditMinor: line.debitMinor,
+  }));
+}
+
+/** Aggregate multiple lines into one signed movement per account. */
+export function aggregateAccountMovements(
+  lines: readonly JournalLineInput[],
+): Map<string, number> {
+  validateBalancedJournal(lines);
+  const totals = new Map<string, number>();
+  for (const line of lines) {
+    const previous = totals.get(line.accountId) ?? 0;
+    const next = previous + line.debitMinor - line.creditMinor;
+    if (!Number.isSafeInteger(next)) {
+      throw new RangeError("Account movement exceeds the safe integer amount range.");
+    }
+    totals.set(line.accountId, next);
+  }
+  return totals;
+}
