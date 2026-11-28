@@ -16,7 +16,14 @@ const labels: Record<string, string> = {
   inactive: "غير نشط",
 };
 
-export default async function OrganizationPumpsPage() {
+type SearchParams = Promise<{ notice?: string; noticeType?: string }>;
+
+export default async function OrganizationPumpsPage({
+  searchParams,
+}: { searchParams: SearchParams }) {
+  const params = await searchParams;
+  const notice = (params.notice ?? "").slice(0, 240);
+  const noticeType = params.noticeType === "success" ? "success" : "error";
   const profile = await requireWebRole("manager");
   if (!profile.organization_id) {
     return <div className="error" role="alert">لا يوجد نطاق مؤسسة مرتبط بهذا الحساب.</div>;
@@ -60,6 +67,7 @@ export default async function OrganizationPumpsPage() {
         <div><h1>غواطس المؤسسة</h1><p>عرض بيانات الغواطس وعدد المشتركين النشطين المرتبطين بكل غطاس.</p></div>
         <span className="badge">عرض بيانات المؤسسة</span>
       </header>
+      {notice ? <div className={noticeType === "success" ? "notice notice-success" : "error"} role="status">{notice}</div> : null}
       <section className="surface-card pump-create-card">
         <div className="section-heading">
           <div><h2>إضافة غطاس</h2><p>يُنشأ الغطاس داخل مؤسستك فقط، ويكون نشطًا عند الإضافة.</p></div>
