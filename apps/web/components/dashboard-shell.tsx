@@ -39,18 +39,20 @@ export function DashboardShell({ role, displayName, children }: DashboardShellPr
               <span>صلاحيات المنصة</span>
             </div>
           ) : (
-            <Link className="side-link" href="/organization/pumps">
-              <Droplets size={18} />
-              <span>الغواطس</span>
-            </Link>
-            <Link className="side-link" href="/organization/subscribers">
-              <UsersRound size={18} />
-              <span>المشتركون</span>
-            </Link>
-            <Link className="side-link" href="/organization/users">
-              <UsersRound size={18} />
-              <span>حسابات الموظفين</span>
-            </Link>
+            <>
+              <Link className="side-link" href="/organization/pumps">
+                <Droplets size={18} />
+                <span>الغواطس</span>
+              </Link>
+              <Link className="side-link" href="/organization/subscribers">
+                <UsersRound size={18} />
+                <span>المشتركون</span>
+              </Link>
+              <Link className="side-link" href="/organization/users">
+                <UsersRound size={18} />
+                <span>حسابات الموظفين</span>
+              </Link>
+            </>
           )}
         </nav>
 
