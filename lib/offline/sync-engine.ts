@@ -6,7 +6,7 @@ import {
   validateSyncEventEnvelope,
   type SyncEventEnvelope,
   type SyncStatus,
-} from "./sync-protocol";
+} from "./sync-protocol.ts";
 
 export type StoredSyncEvent = SyncEventEnvelope & {
   payloadCiphertext: string;
