@@ -2,9 +2,9 @@ name: Quality checks
 
 on:
   push:
-    branches: [main, security/tenant-isolation-rls]
+    branches: [main, security/tenant-isolation-rls, integration/prelaunch-parallel]
   pull_request:
-    branches: [main]
+    branches: [main, integration/prelaunch-parallel]
 
 permissions:
   contents: read
