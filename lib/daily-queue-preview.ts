@@ -2,8 +2,8 @@ import {
   applyScheduleExceptionsForDate,
   type ScheduleException,
   type ScheduleExceptionEntry,
-} from "@/lib/schedule-exception-rules";
-import { orderDailyQueueByBranch } from "@/lib/daily-queue-rules";
+} from "./schedule-exception-rules.ts";
+import { orderDailyQueueByBranch } from "./daily-queue-rules.ts";
 
 /**
  * Preview the deterministic daily order after one-off exceptions have been
