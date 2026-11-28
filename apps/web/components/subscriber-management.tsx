@@ -37,13 +37,6 @@ type Props = {
   assignments: Assignment[];
 };
 
-const roleLabels = {
-  manager: "مدير المؤسسة",
-  operator: "مشغّل",
-  collector: "محصّل",
-  supervisor: "مشرف",
-} as const;
-
 function employeeLabel(employee: Employee): string {
   return employee.username
     ? employee.display_name + " · " + employee.username
@@ -58,6 +51,7 @@ export function SubscriberManagement({ subscribers, pumps, branches, assignments
   const [operatorId, setOperatorId] = useState("");
   const [branchId, setBranchId] = useState("");
   const [query, setQuery] = useState("");
+  const [pumpFilter, setPumpFilter] = useState("all");
   const [status, setStatus] = useState<"all" | "active" | "inactive">("all");
 
   useEffect(() => {
@@ -131,12 +125,13 @@ export function SubscriberManagement({ subscribers, pumps, branches, assignments
       const matchesStatus = status === "all"
         || (status === "active" && subscriber.is_active)
         || (status === "inactive" && !subscriber.is_active);
+      const matchesPump = pumpFilter === "all" || subscriber.pump_id === pumpFilter;
       const matchesQuery = !normalized
         || subscriber.full_name.toLocaleLowerCase().includes(normalized)
         || String(subscriber.subscriber_number ?? "").includes(normalized);
-      return matchesStatus && matchesQuery;
+      return matchesStatus && matchesPump && matchesQuery;
     });
-  }, [subscribers, query, status]);
+  }, [subscribers, query, pumpFilter, status]);
 
   function handleCreateSubmit(event: FormEvent<HTMLFormElement>) {
     if (!pumpId || !operatorId) {
@@ -210,6 +205,13 @@ export function SubscriberManagement({ subscribers, pumps, branches, assignments
           <label className="field search-field">
             <span>بحث بالاسم أو رقم الاشتراك</span>
             <div className="search-input-wrap"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="اكتب الاسم أو الرقم" /></div>
+          </label>
+          <label className="field">
+            <span>الغطاس</span>
+            <select value={pumpFilter} onChange={(event) => setPumpFilter(event.target.value)}>
+              <option value="all">كل الغواطس</option>
+              {pumps.map((pump) => <option key={pump.id} value={pump.id}>{pump.name}</option>)}
+            </select>
           </label>
           <label className="field">
             <span>حالة الاشتراك</span>
