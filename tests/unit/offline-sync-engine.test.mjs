@@ -186,3 +186,15 @@ test("rejects empty organization IDs and invalid batch limits", async () => {
   await assert.rejects(() => runOfflineSyncCycle("", storage, transport), /Organization ID is required/);
   await assert.rejects(() => runOfflineSyncCycle("org-1", storage, transport, { batchLimit: 101 }), /1 to 100/);
 });
+
+
+test("retries a successful HTTP response when the server event ID is missing", async () => {
+  const storage = createStorage();
+  const transport = createTransport({ status: 201 }, { events: [], nextCursor: null });
+  const result = await runOfflineSyncCycle("org-1", storage, transport, {
+    now: () => Date.parse("2026-11-28T18:05:00.000Z"),
+  });
+  assert.equal(result.retried, 1);
+  const retry = storage.state.actions.find((action) => action[0] === "retry");
+  assert.equal(retry[3], "missing_server_event_id");
+});
