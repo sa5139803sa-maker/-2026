@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  aggregateAccountMovements,
+  createReversalJournalLines,
   createTransferJournalLines,
   getAccountNetMovement,
   parseShekelAmountToMinorUnits,
@@ -85,4 +87,36 @@ test("rejects duplicate receivables and invalid allocation amounts", () => {
   assert.throws(() => validateCollectionAllocations(1000, [
     { receivableId: "due-a", amountMinor: 0 },
   ]), /positive safe integer/);
+});
+
+
+test("reversal journals exactly invert each original debit and credit", () => {
+  const original = [
+    { accountId: "cash", debitMinor: 0, creditMinor: 2400 },
+    { accountId: "receivable", debitMinor: 2400, creditMinor: 0 },
+  ];
+  const reversal = createReversalJournalLines(original);
+  assert.deepEqual(reversal, [
+    { accountId: "cash", debitMinor: 2400, creditMinor: 0 },
+    { accountId: "receivable", debitMinor: 0, creditMinor: 2400 },
+  ]);
+  assert.deepEqual(validateBalancedJournal(reversal), {
+    debitMinor: 2400,
+    creditMinor: 2400,
+    lineCount: 2,
+  });
+});
+
+test("aggregates signed movements and rejects unbalanced source journals", () => {
+  const movements = aggregateAccountMovements([
+    { accountId: "cash", debitMinor: 500, creditMinor: 0 },
+    { accountId: "cash", debitMinor: 300, creditMinor: 0 },
+    { accountId: "receivable", debitMinor: 0, creditMinor: 800 },
+  ]);
+  assert.equal(movements.get("cash"), 800);
+  assert.equal(movements.get("receivable"), -800);
+  assert.throws(() => aggregateAccountMovements([
+    { accountId: "cash", debitMinor: 500, creditMinor: 0 },
+    { accountId: "receivable", debitMinor: 0, creditMinor: 400 },
+  ]), /not balanced/);
 });
