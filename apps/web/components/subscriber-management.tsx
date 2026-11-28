@@ -8,6 +8,7 @@ import {
   reassignOrganizationSubscriberOperator,
   updateOrganizationSubscriber,
 } from "@/app/organization/actions";
+import { normalizeSubscriberPhoneDigits } from "@/lib/subscriber-management-rules";
 
 type PumpOption = { id: string; name: string; code: string | null };
 type BranchOption = { id: string; name: string; pump_id: string; is_active: boolean };
@@ -238,7 +239,7 @@ export function SubscriberManagement({ subscribers, pumps, branches, assignments
                     <div className="subscriber-number">#{subscriber.subscriber_number ?? "—"}</div>
                     <div>
                       <strong>{subscriber.full_name}</strong>
-                      <span className="subline" dir="ltr">•••• {subscriber.phone.replace(/\D/g, "").slice(-4)}</span>
+                      <span className="subline" dir="ltr">•••• {normalizeSubscriberPhoneDigits(subscriber.phone).slice(-4)}</span>
                     </div>
                   </div>
                   <span className={`pump-status ${subscriber.is_active ? "pump-status-active" : ""}`}>
@@ -250,7 +251,7 @@ export function SubscriberManagement({ subscribers, pumps, branches, assignments
                   <span><b>الغطاس:</b> {pump?.name ?? "غير محدد"}</span>
                   <span><b>التفرّع:</b> {branch?.name ?? "دون تفرّع"}</span>
                   <span><b>المسؤول:</b> {responsible?.display_name ?? "غير معروف"}</span>
-                  <span><b>الهاتف:</b> <span dir="ltr">{subscriber.phone.replace(/\D/g, "").slice(0, 3)}••••{subscriber.phone.replace(/\D/g, "").slice(-2)}</span></span>
+                  <span><b>الهاتف:</b> <span dir="ltr">{normalizeSubscriberPhoneDigits(subscriber.phone).slice(0, 3)}••••{subscriber.phone.replace(/\D/g, "").slice(-2)}</span></span>
                 </div>
 
                 <details className="subscriber-edit-details">
