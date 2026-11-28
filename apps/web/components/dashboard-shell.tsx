@@ -39,10 +39,10 @@ export function DashboardShell({ role, displayName, children }: DashboardShellPr
               <span>صلاحيات المنصة</span>
             </div>
           ) : (
-            <div className="side-link" aria-label="حسابات الموظفين">
+            <Link className="side-link" href="/organization/users">
               <UsersRound size={18} />
               <span>حسابات الموظفين</span>
-            </div>
+            </Link>
           )}
         </nav>
 
