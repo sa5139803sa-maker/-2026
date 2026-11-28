@@ -109,7 +109,9 @@ export type OfflinePayloadCipher = {
   encrypt(plaintext: string): Promise<string>;
 };
 
-export type ClaimedOutboxEvent = OfflineOutboxEvent & {
+export type ClaimedOutboxEvent = SyncEventEnvelope & {
+  /** Ciphertext read from SQLite; decrypt only immediately before authorized processing. */
+  payloadCiphertext: string;
   attemptCount: number;
   nextAttemptAt: string;
 };
