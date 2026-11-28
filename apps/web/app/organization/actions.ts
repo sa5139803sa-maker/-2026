@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireWebRole } from "@/lib/auth/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { isValidSubscriberPhone, isValidUuid, normalizeSubscriberPhoneDigits } from "@/lib/subscriber-management-rules";
+import { isValidSubscriberPhone, isValidUuid } from "@/lib/subscriber-management-rules";
 
 const allowedPumpStatuses = new Set(["active", "paused", "maintenance", "inactive"]);
 
@@ -87,7 +87,6 @@ export async function createOrganizationSubscriber(formData: FormData): Promise<
 
   const fullName = String(formData.get("fullName") ?? "").trim();
   const rawPhone = String(formData.get("phone") ?? "").trim();
-  const phoneDigits = normalizeSubscriberPhoneDigits(rawPhone);
   const pumpId = String(formData.get("pumpId") ?? "").trim();
   const operatorId = String(formData.get("operatorId") ?? "").trim();
   const branchValue = String(formData.get("branchId") ?? "").trim();
@@ -137,7 +136,6 @@ export async function updateOrganizationSubscriber(formData: FormData): Promise<
   const subscriberId = String(formData.get("subscriberId") ?? "").trim();
   const fullName = String(formData.get("fullName") ?? "").trim();
   const rawPhone = String(formData.get("phone") ?? "").trim();
-  const phoneDigits = normalizeSubscriberPhoneDigits(rawPhone);
   const branchValue = String(formData.get("branchId") ?? "").trim();
 
   if (!isValidUuid(subscriberId) || (branchValue && !isValidUuid(branchValue))
