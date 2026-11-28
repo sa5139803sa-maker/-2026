@@ -102,8 +102,11 @@ export async function getOfflineDatabase(): Promise<SQLiteDatabase> {
 }
 
 export type OfflineOutboxEvent = SyncEventEnvelope & {
-  /** Must already be encrypted by the platform-secure payload codec. */
-  payloadCiphertext: string;
+  payload: unknown;
+};
+
+export type OfflinePayloadCipher = {
+  encrypt(plaintext: string): Promise<string>;
 };
 
 export type ClaimedOutboxEvent = OfflineOutboxEvent & {
@@ -126,10 +129,17 @@ type OutboxRow = {
   next_attempt_at: string;
 };
 
-function assertCiphertext(value: string): void {
-  if (typeof value !== "string" || value.trim().length < 16) {
-    throw new TypeError("Outbox payload must be encrypted before it is stored.");
+function serializePayload(payload: unknown): string {
+  let serialized: string | undefined;
+  try {
+    serialized = JSON.stringify(payload);
+  } catch {
+    throw new TypeError("Outbox payload must be JSON-serializable.");
   }
+  if (serialized === undefined) {
+    throw new TypeError("Outbox payload must be JSON-serializable.");
+  }
+  return serialized;
 }
 
 function fromRow(row: OutboxRow): ClaimedOutboxEvent {
@@ -153,9 +163,19 @@ function fromRow(row: OutboxRow): ClaimedOutboxEvent {
  * Insert the local mutation's encrypted sync intent. The idempotency key is
  * unique so retries of the same client event return the existing event ID.
  */
-export async function enqueueOfflineEvent(event: OfflineOutboxEvent): Promise<string> {
+export async function enqueueOfflineEvent(
+  event: OfflineOutboxEvent,
+  payloadCipher: OfflinePayloadCipher,
+): Promise<string> {
   validateSyncEventEnvelope(event);
-  assertCiphertext(event.payloadCiphertext);
+  if (!payloadCipher || typeof payloadCipher.encrypt !== "function") {
+    throw new TypeError("A secure payload encryption provider is required before queueing an event.");
+  }
+  const plaintext = serializePayload(event.payload);
+  const payloadCiphertext = await payloadCipher.encrypt(plaintext);
+  if (typeof payloadCiphertext !== "string" || !payloadCiphertext.trim()) {
+    throw new Error("The payload encryption provider returned an empty ciphertext.");
+  }
   const db = await getOfflineDatabase();
   const now = new Date().toISOString();
   let resultEventId = event.eventId;
@@ -185,7 +205,7 @@ export async function enqueueOfflineEvent(event: OfflineOutboxEvent): Promise<st
       event.aggregateId,
       event.eventType,
       event.occurredAt,
-      event.payloadCiphertext,
+      payloadCiphertext,
       now,
       now,
     );
