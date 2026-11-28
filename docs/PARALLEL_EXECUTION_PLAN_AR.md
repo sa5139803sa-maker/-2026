@@ -73,3 +73,45 @@
 - الويب يحتاج CRUD للمشتركين والغواطس والتفرعات والجداول، وتقارير، واختبار متصفح staging.
 - لا توجد migrations جديدة مطبقة على Supabase المتصل من هذه المسارات. لا تُطبق أو تدمج إلى main أو تنشر Production قبل مراجعة كل migration/RLS ونجاح PostgreSQL CI.
 
+
+
+## تحديث التقدم — 2026-11-28 (بعد توسيع التنفيذ)
+
+### آخر الرؤوس ونتائج CI
+
+| المسار | آخر HEAD | الفحوص المثبتة |
+|---|---|---|
+| Android timer | `3d8be988bc8ada6e17142cca2b7f7d5aa5eda31c` | Android #48 success؛ تم رفع APK Debug artifact. |
+| الجداول والاستثناءات | `2094c22687077f21faa3741bef8f4a21d683979d` | Quality #765 success على قواعد الاستثناءات وترتيب الفروع والاختبارات وTypeScript وExpo export. |
+| Offline First | `328ea197504a56f1d178af0261d2853e46181e39` | Quality #773 success على الرؤوس السابقة للوحدة، وQuality #782 جارٍ على محرك Push/Pull، وAndroid #55 جارٍ لبناء Keystore module. |
+| المالية | `e1306261fb0f00a3c902616b5d3e6608d1c2d97f` | Quality #767 success بعد إضافة قيود العكس وتجميع حركة الحساب. |
+| الويب | `05c85a44be09d71daeaafe420f684c6857820d16` | Quality #777 success وWeb Console #541 success، بما يشمل Next.js TypeScript والاختبارات والبناء الإنتاجي. |
+
+### ما توسع منذ التحديث السابق
+
+- **Offline First:** إضافة محرك Push/Pull عام، ومحول SQLite، وحالات blocked/permanent_failure، وحفظ Cursor بعد تطبيق الصفحة كاملة فقط، واختبارات للنجاح والتعارض والتأخير والاستجابة الناقصة وفشل تطبيق حدث وارد.
+- **الويب:** إضافة Server Actions لإضافة الغطاس وتغيير حالته ضمن المؤسسة مع redirect feedback؛ لا حذف مباشر للغطاس حفاظًا على السجلات.
+- **المالية:** إضافة قيد عكسي دون تعديل الأصل، وتجميع الحركة الموقعة للحساب.
+- **الجداول:** التحقق من تكامل قواعد الاستثناءات مع قاعدة ترتيب الفروع.
+
+### روابط CI الأحدث
+
+- Android #48: https://github.com/sa5139803sa-maker/-2026/actions/runs/46181698879
+- Schedule Quality #765: https://github.com/sa5139803sa-maker/-2026/actions/runs/46183378525
+- Offline Quality #782: https://github.com/sa5139803sa-maker/-2026/actions/runs/46184057829
+- Offline Android #55: https://github.com/sa5139803sa-maker/-2026/actions/runs/46184064244
+- Finance Quality #767: https://github.com/sa5139803sa-maker/-2026/actions/runs/46183473715
+- Web Quality #777: https://github.com/sa5139803sa-maker/-2026/actions/runs/46183871679
+- Web Console #541: https://github.com/sa5139803sa-maker/-2026/actions/runs/46183871652
+
+### ما لا يجوز اعتباره مكتملًا بعد
+
+- لا توجد migrations جديدة مطبقة على Supabase المتصل من فروع الجدولة أو المالية أو Offline First.
+- محرك Offline First ينتظر موصل Supabase/server RPC حقيقيًا، ومستودعات المجال المحلية، وسياسة حيازة الجهاز لكل غطاس، واختبار انقطاع الإنترنت فعليًا.
+- قواعد استثناءات الجدول ما زالت domain logic فقط، وليست محفوظة أو مفعلة في مولّد الطابور الخادمي.
+- المالية ما زالت domain logic واختبارات فقط، دون جداول أو قيود محفوظة أو RLS.
+- صفحات الويب الحالية تُنجز نظرة عامة وإدارة الغواطس، لكن CRUD المشتركين والتفرعات والتكليفات والجداول والتقارير لم يكتمل.
+- APK الذي تم تنزيله من #48 هو Debug لا يثبت مفتاح توقيع الإنتاج. لا يوجد اختبار هاتف فعلي موثق بعد.
+- خدمة العداد لا تكمل جلسة المضخة أو انتقال الطابور خادميًا عند إغلاق التطبيق.
+- PR #4/#5/#6/#7 تظل Draft، والدمج إلى `main` والنشر الإنتاجي متوقفان حتى اعتماد المراجعة والاختبارات.
+
