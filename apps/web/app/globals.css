@@ -237,3 +237,14 @@ td .subline { display: block; margin-top: 4px; color: var(--muted); font-size: 1
   .organization-pump-card .pump-status { margin-inline-start: 56px; }
   .section-heading { align-items: start; flex-direction: column; }
 }
+
+
+.organization-list-summary { display:flex; gap:12px; margin: 14px 0; flex-wrap:wrap; }
+.organization-list-summary > div { min-width:150px; padding:12px 16px; border-radius:12px; border:1px solid var(--border); background:var(--surface); display:grid; gap:4px; }
+.organization-list-summary span { color:var(--muted); font-size:10px; }
+.organization-list-summary strong { color:var(--brand); font-size:20px; }
+.subscriber-filter-card { margin-bottom:14px; }
+.subscriber-filter-form { display:grid; grid-template-columns:2fr 1fr 1fr auto; gap:12px; align-items:end; }
+.subscriber-filter-form .field input, .subscriber-filter-form .field select { height:44px; }
+@media (max-width: 760px) { .subscriber-filter-form { grid-template-columns:1fr 1fr; } }
+@media (max-width: 480px) { .subscriber-filter-form { grid-template-columns:1fr; } }
