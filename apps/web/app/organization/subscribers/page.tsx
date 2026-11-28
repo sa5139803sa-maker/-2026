@@ -45,7 +45,6 @@ export default async function OrganizationSubscribersPage({
       .from("branches")
       .select("id,name,pump_id,sort_order,is_active")
       .eq("organization_id", profile.organization_id)
-      .eq("is_active", true)
       .order("sort_order", { ascending: true })
       .limit(500),
     supabase
