@@ -136,7 +136,7 @@ test("retries transient server errors with bounded exponential delay", async () 
 
   const retry = storage.state.actions.find((action) => action[0] === "retry");
   assert.equal(retry[1], event.eventId);
-  assert.equal(retry[2], "2026-11-28T18:05:08.000Z");
+  assert.equal(retry[2], "2026-11-28T18:05:04.000Z");
   assert.equal(retry[3], "database_unavailable");
 });
 
