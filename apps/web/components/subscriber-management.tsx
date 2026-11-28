@@ -10,7 +10,7 @@ import {
 } from "@/app/organization/actions";
 
 type PumpOption = { id: string; name: string; code: string | null };
-type BranchOption = { id: string; name: string; pump_id: string };
+type BranchOption = { id: string; name: string; pump_id: string; is_active: boolean };
 type Assignment = { user_id: string; pump_id: string };
 type Employee = {
   id: string;
@@ -105,7 +105,7 @@ export function SubscriberManagement({ subscribers, pumps, branches, assignments
   }, [assignments, activeOperators]);
 
   const createOperators = operatorsByPump.get(pumpId) ?? [];
-  const createBranches = branches.filter((branch) => branch.pump_id === pumpId);
+  const createBranches = branches.filter((branch) => branch.pump_id === pumpId && branch.is_active);
 
   useEffect(() => {
     if (!createOperators.some((operator) => operator.id === operatorId)) {
@@ -230,7 +230,7 @@ export function SubscriberManagement({ subscribers, pumps, branches, assignments
             const responsible = employees.find((item) => item.id === subscriber.operator_id);
             const pumpOperators = subscriber.pump_id ? operatorsByPump.get(subscriber.pump_id) ?? [] : [];
             const currentOperator = pumpOperators.find((item) => item.id === subscriber.operator_id);
-            const availableBranches = branches.filter((item) => item.pump_id === subscriber.pump_id);
+            const availableBranches = branches.filter((item) => item.pump_id === subscriber.pump_id && (item.is_active || item.id === subscriber.branch_id));
             return (
               <article className="subscriber-record" key={subscriber.id}>
                 <div className="subscriber-record-heading">
