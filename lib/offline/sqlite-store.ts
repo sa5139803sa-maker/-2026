@@ -511,3 +511,34 @@ export async function decryptOfflineOutboxPayload(
     throw new Error("Decrypted offline payload is not valid JSON.");
   }
 }
+
+
+export async function markOfflineEventTerminal(
+  eventId: string,
+  status: "blocked" | "permanent_failure",
+  errorCode: string,
+): Promise<boolean> {
+  if (!eventId.trim() || !errorCode.trim()) {
+    throw new TypeError("A terminal event status requires an event ID and error code.");
+  }
+  const db = await getOfflineDatabase();
+  const result = await db.runAsync(
+    `UPDATE sync_outbox
+     SET status = ?, last_error_code = ?
+     WHERE event_id = ? AND status = 'in_flight'`,
+    status,
+    errorCode.slice(0, 120),
+    eventId,
+  );
+  return result.changes === 1;
+}
+
+export async function getOfflineSyncCursor(scopeKey: string): Promise<string | null> {
+  if (!scopeKey.trim()) throw new TypeError("A sync scope key is required.");
+  const db = await getOfflineDatabase();
+  const row = await db.getFirstAsync<{ cursor_value: string | null }>(
+    "SELECT cursor_value FROM sync_cursors WHERE scope_key = ?",
+    scopeKey,
+  );
+  return row?.cursor_value ?? null;
+}
