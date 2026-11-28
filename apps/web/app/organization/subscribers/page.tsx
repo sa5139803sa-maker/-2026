@@ -43,8 +43,9 @@ export default async function OrganizationSubscribersPage({
       if (status === "active") builder = builder.eq("is_active", true);
       if (status === "inactive") builder = builder.eq("is_active", false);
       if (query) {
-        const escaped = query.replace(/[,%()]/g, "");
-        if (escaped) builder = builder.or(`full_name.ilike.%${escaped}%,subscriber_number.eq.${/^\d{6}$/.test(escaped) ? escaped : "0"}`);
+        const escaped = query.replace(/[,%()]/g, "").trim();
+        if (/^\\d{6}$/.test(escaped)) builder = builder.eq("subscriber_number", Number(escaped));
+        else if (escaped) builder = builder.ilike("full_name", `%${escaped}%`);
       }
       return builder;
     })(),
