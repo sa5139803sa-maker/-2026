@@ -137,6 +137,11 @@ async function pushOutbox(
         if (!response.serverEventId?.trim()) {
           status = "retry";
           errorCode = "missing_server_event_id";
+          const nextAttemptAt = new Date(
+            now() + getSyncRetryDelayMs(Math.max(1, event.attemptCount)),
+          ).toISOString();
+          const saved = await storage.markRetry(event.eventId, nextAttemptAt, errorCode);
+          if (!saved) throw new Error("outbox_retry_state_changed");
         } else {
           const saved = await storage.markSynced(
             event.eventId,
