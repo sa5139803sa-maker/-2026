@@ -920,14 +920,25 @@ function OperationsScreenContent() {
     setBusy(true);
     setError(null);
     setNotice(null);
-    const { error: actionError } = action === "pause_pump_operation"
-      ? await pumpOperationsRepository.pause(activeOperation.id, pauseReason.trim())
-      : action === "resume_pump_operation"
-        ? await pumpOperationsRepository.resume(
-          activeOperation.id,
-          resumePowerSourceId || activeOperation.last_power_source_id || "",
-        )
-        : await pumpOperationsRepository.complete(activeOperation.id);
+    let actionError: { code?: string; message?: string } | null = null;
+    try {
+      const actionResult = action === "pause_pump_operation"
+        ? await pumpOperationsRepository.pause(activeOperation.id, pauseReason.trim())
+        : action === "resume_pump_operation"
+          ? await pumpOperationsRepository.resume(
+            activeOperation.id,
+            resumePowerSourceId || activeOperation.last_power_source_id || "",
+          )
+          : await pumpOperationsRepository.complete(activeOperation.id);
+      actionError = actionResult.error;
+    } catch (requestError) {
+      // Supabase may reject the promise on transport/runtime failures instead
+      // of returning an { error } result. Treat those like transient RPC errors
+      // so completion keeps its bounded retry path and the UI never gets stuck.
+      actionError = {
+        message: requestError instanceof Error ? requestError.message : String(requestError),
+      };
+    }
     if (actionError) {
       console.error("pump operation state change failed", action, actionError);
       setError(friendlyError(actionError));
