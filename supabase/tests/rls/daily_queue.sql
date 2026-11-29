@@ -799,7 +799,15 @@ BEGIN
   SELECT a.id INTO v_source_allocation_id
   FROM public.weekly_entitlement_allocations a
   WHERE a.weekly_entitlement_cycle_id = v_cycle_id
-    AND a.allocation_date = v_cycle_start + 1
+    AND a.source_schedule_entry_id = '60000000-0000-4000-8000-000000000004'
+    AND a.allocation_date <> (
+      SELECT q.queue_date
+      FROM public.daily_queues q
+      WHERE q.queue_date = (clock_timestamp() AT TIME ZONE 'Asia/Hebron')::date
+        AND q.pump_id = '20000000-0000-4000-8000-000000000001'
+      ORDER BY q.created_at DESC
+      LIMIT 1
+    )
     AND a.available_minutes >= 5;
 
   IF v_source_allocation_id IS NULL THEN
