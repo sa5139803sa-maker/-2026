@@ -1,13 +1,17 @@
 export const MINUTE_WARNING_THRESHOLD_SECONDS = 60;
 export const MINUTE_WARNING_WINDOW_SECONDS = 5;
-export const HANDOVER_WARNING_WINDOW_MS = 2000;
-export const END_REMINDER_GRACE_MS = 3000;
 
-export type HandoverAlertWindow = { delayMs: number; durationMs: number };
+// Start the unified sound two seconds before the expected fill end. Its
+// five-second audio carries through the three-second queue transition.
+export const HANDOVER_WARNING_WINDOW_MS = 2_000;
+export const QUEUE_TRANSITION_DELAY_MS = 3_000;
+export const HANDOVER_ALERT_DURATION_MS =
+  HANDOVER_WARNING_WINDOW_MS + QUEUE_TRANSITION_DELAY_MS;
+
 export type OperationNotificationSchedule = {
   endAt: number;
   minuteWarningAt: number | null;
-  endReminderAt: number | null;
+  handoverAlertAt: number | null;
 };
 
 export function shouldTriggerMinuteWarning(remainingSeconds: number, alreadyTriggered: boolean): boolean {
@@ -33,22 +37,13 @@ export function getOperationNotificationSchedule(
   const endAt = startedAtMs + plannedMinutes * 60_000 + pausedSeconds * 1000;
   if (!Number.isFinite(endAt)) return null;
   const minuteWarningAt = endAt - MINUTE_WARNING_THRESHOLD_SECONDS * 1000;
-  const endReminderAt = endAt + END_REMINDER_GRACE_MS;
+  const handoverAlertAt = endAt - HANDOVER_WARNING_WINDOW_MS;
   return {
     endAt,
     minuteWarningAt: minuteWarningAt > nowEpochMs ? minuteWarningAt : null,
-    endReminderAt: endReminderAt > nowEpochMs ? endReminderAt : null,
+    handoverAlertAt: handoverAlertAt > nowEpochMs ? handoverAlertAt : null,
   };
 }
-
-export function getHandoverAlertWindow(deadlineEpochMs: number, nowEpochMs: number): HandoverAlertWindow | null {
-  if (!Number.isFinite(deadlineEpochMs) || !Number.isFinite(nowEpochMs)) return null;
-  const remainingMs = deadlineEpochMs - nowEpochMs;
-  if (remainingMs <= 0) return null;
-  const durationMs = Math.min(HANDOVER_WARNING_WINDOW_MS, remainingMs);
-  return { delayMs: Math.max(0, remainingMs - HANDOVER_WARNING_WINDOW_MS), durationMs };
-}
-
 
 export type PersistentTimerOperation = {
   id: string;
