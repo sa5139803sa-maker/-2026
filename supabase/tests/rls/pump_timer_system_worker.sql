@@ -1,3 +1,23 @@
+-- API roles may not execute the worker; postgres retains the only grant.
+DO $timer_worker_acl$
+BEGIN
+  IF pg_catalog.has_function_privilege(
+       'anon', 'water_management_private.process_pump_timer_system_jobs(integer)', 'EXECUTE'
+     )
+     OR pg_catalog.has_function_privilege(
+       'authenticated', 'water_management_private.process_pump_timer_system_jobs(integer)', 'EXECUTE'
+     )
+     OR pg_catalog.has_function_privilege(
+       'service_role', 'water_management_private.process_pump_timer_system_jobs(integer)', 'EXECUTE'
+     )
+     OR NOT pg_catalog.has_function_privilege(
+       'postgres', 'water_management_private.process_pump_timer_system_jobs(integer)', 'EXECUTE'
+     ) THEN
+    RAISE EXCEPTION 'Timer worker execute privilege is not restricted to postgres';
+  END IF;
+END;
+$timer_worker_acl$;
+
 -- Exercise the trusted database timer worker in the same rollback-only
 -- transaction as the tenant-isolation suite. The fixture deliberately uses the
 -- next local day so the already-exercised current-day queue remains untouched.
@@ -230,6 +250,40 @@ BEGIN
   PERFORM set_config('test.system_worker_second_item_id', v_next_item_id::text, true);
 END;
 $system_worker_completes_and_schedules$;
+
+-- The responsible operator can read system lifecycle events for their
+-- assigned item, but the event remains explicitly attributable to the worker.
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002', true);
+DO $operator_reads_system_worker_events$
+DECLARE
+  v_queue_id uuid := current_setting('test.system_worker_queue_id')::uuid;
+  v_operation_id uuid := current_setting('test.system_worker_first_operation_id')::uuid;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.queue_item_events e
+    WHERE e.daily_queue_id = v_queue_id
+      AND e.event_type = 'started'
+      AND e.actor_type = 'system'
+      AND e.actor_id IS NULL
+      AND EXISTS (
+        SELECT 1 FROM public.queue_items qi
+        WHERE qi.id = e.queue_item_id
+          AND qi.assigned_operator_id = '10000000-0000-4000-8000-000000000002'
+      )
+  ) OR NOT EXISTS (
+    SELECT 1 FROM public.pump_operation_events e
+    WHERE e.operation_id = v_operation_id
+      AND e.actor_type = 'system'
+      AND e.actor_id IS NULL
+  ) THEN
+    RAISE EXCEPTION 'Assigned operator cannot read their system-generated timer events';
+  END IF;
+END;
+$operator_reads_system_worker_events$;
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+SELECT set_config('request.jwt.claims', '', true);
 
 UPDATE public.daily_queues
 SET auto_advance_at = clock_timestamp() - interval '1 second'
