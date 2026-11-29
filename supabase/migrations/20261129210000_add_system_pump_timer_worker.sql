@@ -44,7 +44,7 @@ ALTER TABLE public.pump_operation_power_segments
 -- lookups index-backed instead of scanning tenant-wide operational history.
 CREATE INDEX pump_operations_running_timer_due_idx
   ON public.pump_operations (
-    (started_at + planned_minutes * interval '1 minute' + paused_seconds * interval '1 second'),
+    (started_at + interval '1 minute' * planned_minutes + interval '1 second' * paused_seconds),
     id
   )
   WHERE status = 'running';
@@ -307,9 +307,9 @@ BEGIN
     LEFT JOIN public.queue_items qi
       ON qi.operation_id = op.id
     WHERE op.status = 'running'
-      AND op.started_at + op.planned_minutes * interval '1 minute' + op.paused_seconds * interval '1 second'
+      AND op.started_at + op.interval '1 minute' * planned_minutes + op.interval '1 second' * paused_seconds
         <= clock_timestamp()
-    ORDER BY (op.started_at + op.planned_minutes * interval '1 minute' + op.paused_seconds * interval '1 second'), op.id
+    ORDER BY (op.started_at + op.interval '1 minute' * planned_minutes + op.interval '1 second' * paused_seconds), op.id
     LIMIT p_limit
   LOOP
     v_queue.id := NULL;
@@ -329,7 +329,7 @@ BEGIN
       FOR UPDATE SKIP LOCKED;
     IF NOT FOUND
        OR v_operation.status <> 'running'
-       OR v_operation.started_at + v_operation.planned_minutes * interval '1 minute' + v_operation.paused_seconds * interval '1 second'
+       OR v_operation.started_at + v_operation.interval '1 minute' * planned_minutes + v_operation.interval '1 second' * paused_seconds
          > clock_timestamp() THEN
       CONTINUE;
     END IF;
