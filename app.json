@@ -47,6 +47,7 @@
       "typedRoutes": true
     },
     "android": {
+      "versionCode": 2,
       "permissions": [
         "SCHEDULE_EXACT_ALARM"
       ]
