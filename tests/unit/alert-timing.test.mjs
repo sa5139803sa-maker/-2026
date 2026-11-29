@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  END_REMINDER_GRACE_MS,
-  getHandoverAlertWindow,
+  HANDOVER_ALERT_DURATION_MS,
+  HANDOVER_WARNING_WINDOW_MS,
+  QUEUE_TRANSITION_DELAY_MS,
   getOperationNotificationSchedule,
   getPersistentTimerSnapshot,
   shouldTriggerMinuteWarning,
@@ -23,7 +24,7 @@ test("native notification timestamps include elapsed pause time", () => {
   assert.deepEqual(schedule, {
     endAt: Date.parse(start) + 330_000,
     minuteWarningAt: Date.parse(start) + 270_000,
-    endReminderAt: Date.parse(start) + 330_000 + END_REMINDER_GRACE_MS,
+    handoverAlertAt: Date.parse(start) + 328_000,
   });
 });
 
@@ -31,7 +32,8 @@ test("expired minute warning is not replayed when app returns", () => {
   const start = "2026-11-09T20:00:00.000Z";
   const schedule = getOperationNotificationSchedule(start, 5, 0, Date.parse(start) + 240_000);
   assert.equal(schedule?.minuteWarningAt, null);
-  assert.notEqual(schedule?.endReminderAt, null);
+  assert.notEqual(schedule?.handoverAlertAt, null);
+  assert.equal(schedule?.handoverAlertAt, Date.parse(start) + 298_000);
 });
 
 test("invalid timer values do not schedule notifications", () => {
@@ -40,16 +42,25 @@ test("invalid timer values do not schedule notifications", () => {
   assert.equal(getOperationNotificationSchedule("2026-11-09T20:00:00Z", 5, -1, 0), null);
 });
 
-test("queue transition notification uses the final two seconds of three", () => {
-  assert.deepEqual(getHandoverAlertWindow(3000, 0), { delayMs: 1000, durationMs: 2000 });
-  assert.deepEqual(getHandoverAlertWindow(2000, 0), { delayMs: 0, durationMs: 2000 });
-  assert.deepEqual(getHandoverAlertWindow(1500, 0), { delayMs: 0, durationMs: 1500 });
+test("one five-second alert begins two seconds before fill end", () => {
+  assert.equal(HANDOVER_WARNING_WINDOW_MS, 2000);
+  assert.equal(QUEUE_TRANSITION_DELAY_MS, 3000);
+  assert.equal(HANDOVER_ALERT_DURATION_MS, 5000);
+  const start = "2026-11-09T20:00:00.000Z";
+  const schedule = getOperationNotificationSchedule(start, 5, 0, Date.parse(start));
+  assert.equal(schedule?.handoverAlertAt, Date.parse(start) + 298_000);
+  assert.equal(schedule?.endAt, Date.parse(start) + 300_000);
+  assert.equal(
+    (schedule?.endAt ?? 0) - (schedule?.handoverAlertAt ?? 0),
+    HANDOVER_WARNING_WINDOW_MS,
+  );
 });
 
-test("cancelled and expired queue deadlines never replay", () => {
-  assert.equal(getHandoverAlertWindow(0, 0), null);
-  assert.equal(getHandoverAlertWindow(999, 1000), null);
-  assert.equal(getHandoverAlertWindow(Number.NaN, 0), null);
+test("combined handover alert is not replayed after the operation deadline", () => {
+  const start = "2026-11-09T20:00:00.000Z";
+  const endAt = Date.parse(start) + 300_000;
+  const afterDeadline = getOperationNotificationSchedule(start, 5, 0, endAt + 1);
+  assert.equal(afterDeadline?.handoverAlertAt, null);
 });
 
 
