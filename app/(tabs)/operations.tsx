@@ -215,6 +215,7 @@ function OperationsScreenContent() {
   const autoAdvanceInFlight = useRef<string | null>(null);
   const autoCompletionLastAttempt = useRef<{ operationId: string; at: number } | null>(null);
   const completionRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const completionRetryOperationId = useRef<string | null>(null);
   const [completionRetryTick, setCompletionRetryTick] = useState(0);
   const [alertSettings, setAlertSettings] = useState<AlertSettings | null>(null);
   const [pauseReason, setPauseReason] = useState("");
@@ -932,8 +933,10 @@ function OperationsScreenContent() {
       setError(friendlyError(actionError));
       if (action === "complete_pump_operation" && activeOperation.status === "running") {
         if (completionRetryTimer.current) clearTimeout(completionRetryTimer.current);
+        completionRetryOperationId.current = activeOperation.id;
         completionRetryTimer.current = setTimeout(() => {
           completionRetryTimer.current = null;
+          completionRetryOperationId.current = null;
           setCompletionRetryTick((tick) => tick + 1);
         }, COMPLETION_RETRY_DELAY_MS);
       }
@@ -941,6 +944,7 @@ function OperationsScreenContent() {
       if (action === "complete_pump_operation" && completionRetryTimer.current) {
         clearTimeout(completionRetryTimer.current);
         completionRetryTimer.current = null;
+        completionRetryOperationId.current = null;
       }
       try {
         if (action === "pause_pump_operation") {
@@ -1305,12 +1309,17 @@ function OperationsScreenContent() {
 
   useEffect(() => () => {
     if (completionRetryTimer.current) clearTimeout(completionRetryTimer.current);
+    completionRetryOperationId.current = null;
   }, []);
 
   useEffect(() => {
-    if (activeOperation?.status === "running") return;
+    if (
+      activeOperation?.status === "running" &&
+      completionRetryOperationId.current === activeOperation.id
+    ) return;
     if (completionRetryTimer.current) clearTimeout(completionRetryTimer.current);
     completionRetryTimer.current = null;
+    completionRetryOperationId.current = null;
   }, [activeOperation?.id, activeOperation?.status]);
 
   const activeStatus = activeOperation?.status === "paused" ? "متوقف مؤقتًا" : "قيد التشغيل";
