@@ -776,6 +776,55 @@ SECURITY DEFINER
 SET search_path = ''
 AS $materialize_additional_schedule_exceptions$
 BEGIN
+  -- Weekly allocations transferred to a date without a recurring schedule
+  -- entry must still become executable queue items when that date is opened.
+  -- Existing target items are left intact; the allocation row remains the
+  -- authoritative source of planned minutes and consumption.
+  INSERT INTO public.queue_items (
+    daily_queue_id, organization_id, pump_id, source_type,
+    schedule_entry_id, subscriber_id, subscriber_name_snapshot,
+    branch_id, branch_name_snapshot, planned_minutes, sort_order
+  )
+  SELECT
+    NEW.id,
+    NEW.organization_id,
+    NEW.pump_id,
+    'weekly_reassigned',
+    NULL,
+    a.subscriber_id,
+    s.full_name,
+    s.branch_id,
+    b.name,
+    a.allocated_minutes,
+    1000000 + row_number() OVER (ORDER BY a.created_at, a.id)::integer - 1
+  FROM public.weekly_entitlement_allocations a
+  JOIN public.weekly_entitlement_cycles c
+    ON c.id = a.weekly_entitlement_cycle_id
+   AND c.organization_id = a.organization_id
+   AND c.pump_id = a.pump_id
+  JOIN public.subscribers s
+    ON s.id = a.subscriber_id
+   AND s.organization_id = a.organization_id
+   AND s.pump_id = a.pump_id
+   AND s.is_active
+  LEFT JOIN public.branches b
+    ON b.id = s.branch_id
+   AND b.organization_id = s.organization_id
+   AND b.pump_id = s.pump_id
+  WHERE c.weekly_schedule_id = NEW.weekly_schedule_id
+    AND c.cycle_start = NEW.weekly_cycle_start
+    AND a.organization_id = NEW.organization_id
+    AND a.pump_id = NEW.pump_id
+    AND a.allocation_date = NEW.queue_date
+    AND a.source_schedule_entry_id IS NULL
+    AND a.available_minutes > 0
+    AND NOT EXISTS (
+      SELECT 1
+      FROM public.queue_items existing
+      WHERE existing.weekly_entitlement_allocation_id = a.id
+    )
+  ORDER BY a.created_at, a.id;
+
   INSERT INTO public.queue_items (
     daily_queue_id, organization_id, pump_id, source_type,
     schedule_entry_id, subscriber_id, subscriber_name_snapshot,
