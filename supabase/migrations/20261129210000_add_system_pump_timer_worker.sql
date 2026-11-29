@@ -284,7 +284,6 @@ BEGIN
     FROM public.pump_operations op
     LEFT JOIN public.queue_items qi
       ON qi.operation_id = op.id
-     AND qi.status = 'running'
     WHERE op.status = 'running'
       AND op.started_at
         + make_interval(mins => op.planned_minutes)
@@ -344,16 +343,19 @@ BEGIN
       WHERE qi.id = v_candidate.queue_item_id
         AND qi.daily_queue_id = v_candidate.daily_queue_id
         AND qi.operation_id = v_operation.id
-        AND qi.status = 'running'
       FOR UPDATE;
 
-      IF FOUND THEN
-        UPDATE public.queue_items
-        SET status = 'completed',
-            completed_at = v_now
-        WHERE id = v_item.id;
+      IF NOT FOUND OR v_item.status <> 'running' THEN
+        RAISE EXCEPTION 'Expired operation % is linked to a queue item that is not running', v_operation.id
+          USING ERRCODE = '23514';
+      END IF;
 
-        -- This update also consumes weekly entitlement minutes exactly once;
+      UPDATE public.queue_items
+      SET status = 'completed',
+          completed_at = v_now
+      WHERE id = v_item.id;
+
+      -- This update also consumes weekly entitlement minutes exactly once;
         -- its trigger appends a system-attributed ledger entry in this context.
         PERFORM water_management_private.append_queue_item_event(
           v_candidate.daily_queue_id, v_item.id, v_operation.organization_id,
@@ -418,7 +420,6 @@ BEGIN
             )
           );
         END IF;
-      END IF;
     END IF;
 
     v_completed := v_completed + 1;
