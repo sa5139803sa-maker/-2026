@@ -170,8 +170,9 @@ BEGIN
   SELECT weekly_cycle_start INTO v_source_date
   FROM public.daily_queues
   WHERE id = v_queue_id;
-  v_source_date := v_source_date
-    + ((extract(isodow FROM v_today)::integer % 7));
+  -- The fixture's weekly cycle starts on the actual test day, so the
+  -- secondary allocation is always the following local calendar day.
+  v_source_date := v_source_date + 1;
 
   SELECT a.id, a.weekly_entitlement_cycle_id
   INTO v_source_allocation_id, v_cycle_id
