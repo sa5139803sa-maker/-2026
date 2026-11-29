@@ -94,24 +94,17 @@ jobs:
         shell: bash
         run: |
           apk="android/app/build/outputs/apk/debug/app-debug.apk"
-          entries="$(unzip -Z1 "$apk" | grep '^lib/' | cut -d/ -f2 | sort -u)"
-          printf '%s\\n' "$entries"
-          if ! grep --fixed-strings --quiet "arm64-v8a" <<<"$entries"; then
+          entries="$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" { print $2 }' | sort -u | tr '\n' ' ')"
+          echo "Native ABIs: $entries"
+          if [[ " $entries " != *" arm64-v8a "* ]]; then
             echo "The APK is missing arm64-v8a support."
             exit 1
           fi
-          if ! grep --fixed-strings --quiet "armeabi-v7a" <<<"$entries"; then
+          if [[ " $entries " != *" armeabi-v7a "* ]]; then
             echo "The APK is missing armeabi-v7a support."
             exit 1
           fi
-          if grep -Eq '^(x86|x86_64)
-        uses: actions/upload-artifact@v4
-        with:
-          name: android-pump-timer-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 30
- <<<"$entries"; then
+          if [[ " $entries " == *" x86 "* || " $entries " == *" x86_64 "* ]]; then
             echo "The phone APK unexpectedly contains emulator-only ABIs."
             exit 1
           fi
