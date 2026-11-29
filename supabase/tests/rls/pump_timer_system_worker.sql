@@ -59,6 +59,7 @@ DO $prepare_system_worker_queue$
 DECLARE
   v_queue_id uuid := current_setting('test.system_worker_queue_id')::uuid;
   v_item_id uuid;
+  v_unassigned_item_id uuid;
   v_operator_id uuid := '10000000-0000-4000-8000-000000000002';
   v_queue public.daily_queues%ROWTYPE;
 BEGIN
@@ -84,12 +85,27 @@ BEGIN
   SET assigned_operator_id = v_operator_id
   WHERE id = v_item_id;
 
+  INSERT INTO public.queue_items (
+    daily_queue_id, organization_id, pump_id, source_type,
+    subscriber_id, subscriber_name_snapshot, branch_id, branch_name_snapshot,
+    planned_minutes, sort_order
+  )
+  SELECT
+    v_queue.id, v_queue.organization_id, v_queue.pump_id, 'emergency',
+    NULL, 'مستفيد طارئ بلا تعيين لاختبار الأمان', NULL, NULL,
+    1, COALESCE(max(qi.sort_order), -1) + 1
+  FROM public.queue_items qi
+  WHERE qi.daily_queue_id = v_queue.id
+  RETURNING id INTO v_unassigned_item_id;
+
   SELECT qi.id INTO v_item_id
   FROM public.queue_items qi
   WHERE qi.daily_queue_id = v_queue.id
     AND qi.status = 'queued'
   ORDER BY qi.sort_order, qi.id
   LIMIT 1;
+
+  PERFORM set_config('test.system_worker_unassigned_item_id', v_unassigned_item_id::text, true);
 
   UPDATE public.daily_queues
   SET status = 'running',
@@ -316,15 +332,105 @@ BEGIN
 END;
 $system_worker_consumes_handover$;
 
+-- A manager-created guest has no responsible operator snapshot. The
+-- worker must cancel automatic handover rather than invent an executor.
+UPDATE public.daily_queues
+SET auto_advance_at = clock_timestamp() - interval '1 second'
+WHERE id = current_setting('test.system_worker_queue_id')::uuid;
+
+DO $system_worker_blocks_unassigned_item$
+DECLARE
+  v_result jsonb;
+  v_queue_id uuid := current_setting('test.system_worker_queue_id')::uuid;
+  v_item_id uuid := current_setting('test.system_worker_unassigned_item_id')::uuid;
+BEGIN
+  v_result := water_management_private.process_pump_timer_system_jobs(10);
+  IF (v_result->>'blocked')::integer <> 1
+     OR (v_result->>'started')::integer <> 0
+     OR NOT EXISTS (
+       SELECT 1 FROM public.queue_items qi
+       WHERE qi.id = v_item_id
+         AND qi.status = 'queued'
+         AND qi.operation_id IS NULL
+         AND qi.assigned_operator_id IS NULL
+     )
+     OR NOT EXISTS (
+       SELECT 1 FROM public.daily_queues q
+       WHERE q.id = v_queue_id
+         AND q.auto_advance_token IS NULL
+         AND q.auto_advance_at IS NULL
+         AND q.auto_advance_cancelled_at IS NOT NULL
+     )
+     OR NOT EXISTS (
+       SELECT 1 FROM public.queue_item_events e
+       WHERE e.daily_queue_id = v_queue_id
+         AND e.queue_item_id = v_item_id
+         AND e.event_type = 'auto_advance_cancelled'
+         AND e.actor_type = 'system'
+         AND e.actor_id IS NULL
+         AND e.actor_label = 'pump_timer_worker'
+     ) THEN
+    RAISE EXCEPTION 'Worker must safely cancel auto-start when a guest has no responsible operator: %', v_result;
+  END IF;
+END;
+$system_worker_blocks_unassigned_item$;
+
+-- After an explicit manager assignment, a new one-use token may safely start
+-- the item. This models the manual correction path without bypassing the worker.
+DO $system_worker_rearms_after_assignment$
+DECLARE
+  v_queue_id uuid := current_setting('test.system_worker_queue_id')::uuid;
+  v_item_id uuid := current_setting('test.system_worker_unassigned_item_id')::uuid;
+BEGIN
+  UPDATE public.queue_items
+  SET assigned_operator_id = '10000000-0000-4000-8000-000000000002'
+  WHERE id = v_item_id
+    AND status = 'queued';
+
+  UPDATE public.daily_queues
+  SET auto_advance_queue_item_id = v_item_id,
+      auto_advance_at = clock_timestamp() - interval '1 second',
+      auto_advance_token = gen_random_uuid(),
+      auto_advance_cancelled_at = NULL,
+      queue_version = queue_version + 1,
+      updated_at = clock_timestamp()
+  WHERE id = v_queue_id;
+END;
+$system_worker_rearms_after_assignment$;
+
+DO $system_worker_starts_reassigned_item$
+DECLARE
+  v_result jsonb;
+  v_item_id uuid := current_setting('test.system_worker_unassigned_item_id')::uuid;
+  v_operation_id uuid;
+BEGIN
+  v_result := water_management_private.process_pump_timer_system_jobs(10);
+  IF (v_result->>'started')::integer <> 1 THEN
+    RAISE EXCEPTION 'Worker did not start the explicitly assigned item: %', v_result;
+  END IF;
+
+  SELECT operation_id INTO v_operation_id
+  FROM public.queue_items
+  WHERE id = v_item_id
+    AND status = 'running';
+
+  IF v_operation_id IS NULL THEN
+    RAISE EXCEPTION 'Explicitly reassigned item has no running operation';
+  END IF;
+
+  PERFORM set_config('test.system_worker_final_operation_id', v_operation_id::text, true);
+END;
+$system_worker_starts_reassigned_item$;
+
 UPDATE public.pump_operations
 SET started_at = clock_timestamp() - make_interval(mins => planned_minutes) - interval '10 seconds'
-WHERE id = current_setting('test.system_worker_second_operation_id')::uuid;
+WHERE id = current_setting('test.system_worker_final_operation_id')::uuid;
 
 DO $system_worker_closes_queue$
 DECLARE
   v_result jsonb;
   v_queue_id uuid := current_setting('test.system_worker_queue_id')::uuid;
-  v_operation_id uuid := current_setting('test.system_worker_second_operation_id')::uuid;
+  v_operation_id uuid := current_setting('test.system_worker_final_operation_id')::uuid;
 BEGIN
   v_result := water_management_private.process_pump_timer_system_jobs(10);
   IF (v_result->>'completed')::integer <> 1 OR NOT EXISTS (
