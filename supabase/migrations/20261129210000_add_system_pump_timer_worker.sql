@@ -345,7 +345,7 @@ BEGIN
         AND qi.daily_queue_id = v_candidate.daily_queue_id
         AND qi.operation_id = v_operation.id
         AND qi.status = 'running'
-      FOR UPDATE SKIP LOCKED;
+      FOR UPDATE;
 
       IF FOUND THEN
         UPDATE public.queue_items
@@ -466,7 +466,7 @@ BEGIN
       AND qi.organization_id = v_queue.organization_id
       AND qi.pump_id = v_queue.pump_id
       AND qi.status = 'queued'
-    FOR UPDATE SKIP LOCKED;
+    FOR UPDATE;
 
     v_block_reason := NULL;
     IF NOT FOUND THEN
