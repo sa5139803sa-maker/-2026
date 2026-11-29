@@ -34,6 +34,10 @@ DECLARE
   v_queue_item_count integer;
   v_guest_count integer;
   v_planned_minutes integer;
+  v_source_id uuid;
+  v_report public.daily_work_reports%ROWTYPE;
+  v_started_at timestamptz;
+  v_ended_at timestamptz;
 BEGIN
   v_current_week_start := v_today - ((v_iso_weekday - 1 + 7) % 7);
   -- Skip and move are exercised in a complete future week, while adjustment
@@ -291,6 +295,73 @@ BEGIN
     AND qi.subscriber_id = '30000000-0000-4000-8000-000000000001';
   IF v_planned_minutes <> 25 THEN
     RAISE EXCEPTION 'One-date duration adjustment did not override the queue item: %', v_planned_minutes;
+  END IF;
+
+  -- The daily report must describe the adjusted one-date plan (25 minutes),
+  -- while the source quota and reusable weekly template remain unchanged.
+  SELECT id INTO v_source_id
+  FROM public.pump_power_sources
+  WHERE pump_id = '20000000-0000-4000-8000-000000000001'
+    AND name = 'طاقة شمسية – مزود 1'
+    AND is_active;
+
+  v_started_at := (v_adjust_date + time '07:00') AT TIME ZONE 'Asia/Hebron';
+  v_ended_at := (v_adjust_date + time '08:00') AT TIME ZONE 'Asia/Hebron';
+
+  v_report := public.save_daily_work_report(
+    '20000000-0000-4000-8000-000000000001',
+    '10000000-0000-4000-8000-000000000002',
+    v_started_at,
+    v_ended_at,
+    0,
+    jsonb_build_array(jsonb_build_object('power_source_id', v_source_id, 'minutes', 60)),
+    jsonb_build_array(jsonb_build_object(
+      'entry_type', 'weekly',
+      'schedule_entry_id', '60000000-0000-4000-8000-000000000001',
+      'subscriber_id', '30000000-0000-4000-8000-000000000001',
+      'sort_order', 0,
+      'manual_minutes', 0,
+      'extra_minutes', 0,
+      'note', 'اختبار مدة الاستثناء في التقرير اليومي'
+    )),
+    false,
+    NULL
+  );
+
+  IF (SELECT scheduled_minutes FROM public.daily_work_report_items
+      WHERE daily_work_report_id = v_report.id
+        AND weekly_entitlement_allocation_id = v_adjust_allocation_id) <> 25
+     OR (SELECT allocated_minutes FROM public.weekly_entitlement_allocations
+         WHERE id = v_adjust_allocation_id) <> 30
+     OR v_report.status <> 'draft' THEN
+    RAISE EXCEPTION 'Daily report did not preserve the one-date adjusted duration separately from weekly quota';
+  END IF;
+
+  v_rejected := false;
+  BEGIN
+    PERFORM public.save_daily_work_report(
+      '20000000-0000-4000-8000-000000000001',
+      '10000000-0000-4000-8000-000000000002',
+      v_started_at,
+      v_ended_at,
+      0,
+      jsonb_build_array(jsonb_build_object('power_source_id', v_source_id, 'minutes', 60)),
+      jsonb_build_array(jsonb_build_object(
+        'entry_type', 'weekly',
+        'schedule_entry_id', '60000000-0000-4000-8000-000000000001',
+        'subscriber_id', '30000000-0000-4000-8000-000000000001',
+        'sort_order', 0,
+        'manual_minutes', 26,
+        'extra_minutes', 0
+      )),
+      false,
+      v_report.id
+    );
+  EXCEPTION WHEN invalid_parameter_value THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'Manual minutes above the adjusted one-date duration were accepted';
   END IF;
 
   SELECT count(*)::integer INTO v_visible_count
