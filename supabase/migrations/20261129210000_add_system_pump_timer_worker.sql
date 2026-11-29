@@ -539,7 +539,8 @@ BEGIN
       WHERE ps.id = v_power_source_id
         AND ps.organization_id = v_queue.organization_id
         AND ps.pump_id = v_queue.pump_id
-        AND ps.is_active;
+        AND ps.is_active
+      FOR SHARE;
 
       IF v_power_source_name IS NULL THEN
         v_block_reason := 'no_previous_active_power_source_for_safe_auto_start';
@@ -670,3 +671,39 @@ GRANT EXECUTE ON FUNCTION water_management_private.process_pump_timer_system_job
 
 COMMENT ON FUNCTION water_management_private.process_pump_timer_system_jobs(integer) IS
   'Postgres-owned cron worker. Completes due running pump sessions and consumes due daily-queue auto-advance tokens with system-attributed audit events; API roles cannot execute it.';
+
+
+-- Operators may read the system-generated lifecycle events for their own
+-- assigned queue items. Queue-wide events without an item remain manager /
+-- supervisor scoped, preserving the existing redaction boundary.
+DROP POLICY IF EXISTS queue_item_events_select_assigned ON public.queue_item_events;
+CREATE POLICY queue_item_events_select_assigned
+  ON public.queue_item_events
+  FOR SELECT TO authenticated
+  USING (
+    organization_id = (SELECT water_management_private.current_user_organization_id())
+    AND (
+      (SELECT water_management_private.current_user_role()) = 'manager'::public.app_role
+      OR (SELECT water_management_private.can_read_supervisor_pump_scope(
+        organization_id, pump_id
+      ))
+      OR (
+        (SELECT water_management_private.current_user_role()) = 'operator'::public.app_role
+        AND (
+          (actor_type = 'system' OR actor_id = (SELECT auth.uid()))
+        )
+        AND EXISTS (
+          SELECT 1
+          FROM public.queue_items qi
+          WHERE qi.id = queue_item_events.queue_item_id
+            AND qi.daily_queue_id = queue_item_events.daily_queue_id
+            AND qi.organization_id = queue_item_events.organization_id
+            AND qi.pump_id = queue_item_events.pump_id
+            AND qi.assigned_operator_id = (SELECT auth.uid())
+        )
+      )
+    )
+  );
+
+COMMENT ON COLUMN public.pump_operations.operator_id IS
+  'Responsible operator for the operation. When a trusted timer worker starts it automatically, the worker is the event actor (actor_type=system) and this field remains the validated queue-item assignee.';
