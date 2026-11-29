@@ -213,6 +213,8 @@ function OperationsScreenContent() {
   const [weeklyTransferTargetDate, setWeeklyTransferTargetDate] = useState(localOperationDate());
   const autoAdvanceInFlight = useRef<string | null>(null);
   const autoCompletionLastAttempt = useRef<{ operationId: string; at: number } | null>(null);
+  const completionRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [completionRetryTick, setCompletionRetryTick] = useState(0);
   const [alertSettings, setAlertSettings] = useState<AlertSettings | null>(null);
   const [pauseReason, setPauseReason] = useState("");
   const [extensionMinutes, setExtensionMinutes] = useState("5");
@@ -927,7 +929,18 @@ function OperationsScreenContent() {
     if (actionError) {
       console.error("pump operation state change failed", action, actionError);
       setError(friendlyError(actionError));
+      if (action === "complete_pump_operation" && activeOperation.status === "running") {
+        if (completionRetryTimer.current) clearTimeout(completionRetryTimer.current);
+        completionRetryTimer.current = setTimeout(() => {
+          completionRetryTimer.current = null;
+          setCompletionRetryTick((tick) => tick + 1);
+        }, 15_000);
+      }
     } else {
+      if (action === "complete_pump_operation" && completionRetryTimer.current) {
+        clearTimeout(completionRetryTimer.current);
+        completionRetryTimer.current = null;
+      }
       try {
         if (action === "pause_pump_operation") {
           await pausePersistentPumpTimerNotification(activeOperation);
@@ -1287,7 +1300,17 @@ function OperationsScreenContent() {
       at: Date.now(),
     };
     void runAction("complete_pump_operation");
-  }, [activeOperation, remainingSeconds, busy, runAction]);
+  }, [activeOperation, remainingSeconds, busy, runAction, completionRetryTick]);
+
+  useEffect(() => () => {
+    if (completionRetryTimer.current) clearTimeout(completionRetryTimer.current);
+  }, []);
+
+  useEffect(() => {
+    if (activeOperation?.status === "running") return;
+    if (completionRetryTimer.current) clearTimeout(completionRetryTimer.current);
+    completionRetryTimer.current = null;
+  }, [activeOperation?.id, activeOperation?.status]);
 
   const activeStatus = activeOperation?.status === "paused" ? "متوقف مؤقتًا" : "قيد التشغيل";
 
