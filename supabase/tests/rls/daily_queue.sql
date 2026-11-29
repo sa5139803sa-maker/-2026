@@ -789,6 +789,7 @@ DECLARE
   v_cycle_start date;
   v_source_allocation_id uuid;
   v_target_allocation_id uuid;
+  v_report_operator_id uuid;
 BEGIN
   SELECT c.id, c.cycle_start
   INTO v_cycle_id, v_cycle_start
@@ -832,14 +833,25 @@ BEGIN
   )
   RETURNING id INTO v_target_allocation_id;
 
+  v_report_operator_id := water_management_private.subscriber_operator_for_work_date(
+    '30000000-0000-4000-8000-000000000001',
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    '20000000-0000-4000-8000-000000000001',
+    v_cycle_start + 2
+  );
+  IF v_report_operator_id IS NULL THEN
+    RAISE EXCEPTION 'Reassigned report fixture has no responsible operator on the target date';
+  END IF;
+
   PERFORM set_config('test.reassigned_cycle_id', v_cycle_id::text, true);
   PERFORM set_config('test.reassigned_target_date', (v_cycle_start + 2)::text, true);
   PERFORM set_config('test.reassigned_allocation_id', v_target_allocation_id::text, true);
+  PERFORM set_config('test.reassigned_operator_id', v_report_operator_id::text, true);
 END;
 $weekly_entitlement_reassigned_allocation_fixture$;
 
 SET LOCAL ROLE authenticated;
-SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002', true);
+SELECT set_config('request.jwt.claim.sub', current_setting('test.reassigned_operator_id'), true);
 DO $weekly_entitlement_reassigned_report$
 DECLARE
   v_target_date date := current_setting('test.reassigned_target_date')::date;
