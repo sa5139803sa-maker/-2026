@@ -33,6 +33,7 @@ DECLARE
   v_visible_count integer;
   v_queue_item_count integer;
   v_guest_count integer;
+  v_registered_count integer;
   v_planned_minutes integer;
   v_source_id uuid;
   v_report public.daily_work_reports%ROWTYPE;
@@ -169,6 +170,18 @@ BEGIN
     'اختبار قاعدة البيانات: حصة ضيف إضافية'
   );
 
+  PERFORM public.create_schedule_exception(
+    '20000000-0000-4000-8000-000000000001',
+    'add',
+    NULL,
+    v_move_target_date,
+    NULL,
+    '30000000-0000-4000-8000-000000000001',
+    NULL,
+    8,
+    'اختبار قاعدة البيانات: حصة إضافية لمشترك مسجل'
+  );
+
   -- 4. Adjust: lower the visible queue timer for a later weekly occurrence.
   -- The original weekly ledger balance remains available for a later transfer
   -- or approved reconciliation; no recurring template row is changed.
@@ -281,8 +294,21 @@ BEGIN
     AND source_type = 'additional_guest'
     AND subscriber_name_snapshot = 'ضيف اختبار استثناء الجدول'
     AND planned_minutes = 12;
-  IF v_queue_item_count <> 1 OR v_guest_count <> 1 THEN
-    RAISE EXCEPTION 'Moved weekly allocation or one-off guest session was not materialized exactly once';
+
+  SELECT count(*)::integer INTO v_registered_count
+  FROM public.queue_items qi
+  LEFT JOIN public.branches b
+    ON b.id = qi.branch_id
+   AND b.organization_id = qi.organization_id
+   AND b.pump_id = qi.pump_id
+  WHERE qi.daily_queue_id = v_move_queue_id
+    AND qi.source_type = 'additional_registered'
+    AND qi.subscriber_id = '30000000-0000-4000-8000-000000000001'
+    AND qi.planned_minutes = 8
+    AND qi.branch_name_snapshot IS NOT DISTINCT FROM b.name;
+
+  IF v_queue_item_count <> 1 OR v_guest_count <> 1 OR v_registered_count <> 1 THEN
+    RAISE EXCEPTION 'Moved allocation, one-off guest, or registered additional session was not materialized exactly once with its branch snapshot';
   END IF;
 
   v_adjust_queue_id := public.generate_daily_queue(
@@ -367,8 +393,8 @@ BEGIN
   SELECT count(*)::integer INTO v_visible_count
   FROM public.schedule_exceptions
   WHERE organization_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-  IF v_visible_count <> 4 THEN
-    RAISE EXCEPTION 'Manager exception audit should contain exactly four immutable records, got %', v_visible_count;
+  IF v_visible_count <> 5 THEN
+    RAISE EXCEPTION 'Manager exception audit should contain exactly five immutable records, got %', v_visible_count;
   END IF;
 END;
 $schedule_exception_database_contract$;
