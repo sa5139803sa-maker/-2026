@@ -410,9 +410,8 @@ BEGIN
     WHERE r.organization_id = v_organization_id
       AND r.pump_id = p_pump_id
       AND r.work_date = ANY(v_affected_dates)
-      AND r.status = 'submitted'
   ) THEN
-    RAISE EXCEPTION 'A submitted daily report makes the affected date immutable'
+    RAISE EXCEPTION 'An existing daily work report makes the affected date immutable'
       USING ERRCODE = '55000';
   END IF;
 
@@ -614,6 +613,21 @@ BEGIN
             FROM public.queue_items qi
             WHERE qi.weekly_entitlement_allocation_id = a.id
               AND qi.status = 'running'
+          )
+          AND NOT EXISTS (
+            SELECT 1
+            FROM public.daily_queues q
+            WHERE q.organization_id = a.organization_id
+              AND q.pump_id = a.pump_id
+              AND q.queue_date = a.allocation_date
+              AND q.status = 'closed'
+          )
+          AND NOT EXISTS (
+            SELECT 1
+            FROM public.daily_work_reports r
+            WHERE r.organization_id = a.organization_id
+              AND r.pump_id = a.pump_id
+              AND r.work_date = a.allocation_date
           )
         ORDER BY a.allocation_date, a.id
       LOOP
