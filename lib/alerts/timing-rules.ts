@@ -68,7 +68,7 @@ export function getPersistentTimerSnapshot(
     || !Number.isFinite(startedAtMs)
     || !Number.isInteger(operation.planned_minutes)
     || operation.planned_minutes < 1
-    || !Number.isFinite(operation.paused_seconds)
+    || !Number.isInteger(operation.paused_seconds)
     || operation.paused_seconds < 0
     || !Number.isFinite(nowEpochMs)
   ) return null;
