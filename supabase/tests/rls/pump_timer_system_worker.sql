@@ -136,6 +136,48 @@ END;
 $reject_api_worker_execution$;
 RESET ROLE;
 
+-- NULL actor ids must be rejected unless the private worker marker is set.
+-- This test deliberately calls the private append helpers from postgres with no
+-- marker, proving that a missing custom GUC does not evaluate as an allowed NULL.
+RESET water_management.pump_timer_system_actor;
+DO $null_system_actor_without_marker_denied$
+DECLARE
+  v_rejected boolean := false;
+BEGIN
+  BEGIN
+    PERFORM water_management_private.append_queue_item_event(
+      current_setting('test.system_worker_queue_id')::uuid,
+      NULL,
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      '20000000-0000-4000-8000-000000000001',
+      'queue_closed',
+      NULL,
+      NULL,
+      '{}'::jsonb
+    );
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_rejected := true;
+  END;
+
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'Queue event helper accepted a NULL actor without the trusted system marker';
+  END IF;
+
+  v_rejected := false;
+  BEGIN
+    PERFORM water_management_private.append_weekly_entitlement_event(
+      NULL, NULL, NULL, 'minutes_consumed', 1, NULL, NULL, NULL, NULL, '{}'::jsonb
+    );
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_rejected := true;
+  END;
+
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'Weekly entitlement helper accepted a NULL actor without the trusted system marker';
+  END IF;
+END;
+$null_system_actor_without_marker_denied$;
+
 -- Simulate a real cron session: no PostgREST JWT identity is present.
 SELECT set_config('request.jwt.claim.sub', '', true);
 SELECT set_config('request.jwt.claims', '', true);
