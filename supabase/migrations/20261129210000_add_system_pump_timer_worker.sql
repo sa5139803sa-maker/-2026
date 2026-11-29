@@ -307,9 +307,9 @@ BEGIN
     LEFT JOIN public.queue_items qi
       ON qi.operation_id = op.id
     WHERE op.status = 'running'
-      AND op.started_at + op.interval '1 minute' * planned_minutes + op.interval '1 second' * paused_seconds
+      AND op.started_at + interval '1 minute' * op.planned_minutes + interval '1 second' * op.paused_seconds
         <= clock_timestamp()
-    ORDER BY (op.started_at + op.interval '1 minute' * planned_minutes + op.interval '1 second' * paused_seconds), op.id
+    ORDER BY (op.started_at + interval '1 minute' * op.planned_minutes + interval '1 second' * op.paused_seconds), op.id
     LIMIT p_limit
   LOOP
     v_queue.id := NULL;
@@ -329,7 +329,7 @@ BEGIN
       FOR UPDATE SKIP LOCKED;
     IF NOT FOUND
        OR v_operation.status <> 'running'
-       OR v_operation.started_at + v_operation.interval '1 minute' * planned_minutes + v_operation.interval '1 second' * paused_seconds
+       OR v_operation.started_at + interval '1 minute' * v_operation.planned_minutes + interval '1 second' * v_operation.paused_seconds
          > clock_timestamp() THEN
       CONTINUE;
     END IF;
