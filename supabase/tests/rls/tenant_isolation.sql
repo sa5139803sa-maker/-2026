@@ -2752,7 +2752,6 @@ RESET ROLE;
 
 
 \ir daily_queue.sql
-\ir pump_timer_system_worker.sql
 
 -- Collectors retain their prior pump-level schedule/subscriber visibility, but
 -- they must not inherit the operator/supervisor-only weekly entitlement ledger.
@@ -4199,6 +4198,8 @@ BEGIN
   END IF;
 END;
 $tenant_fk_indexes$;
+
+\ir pump_timer_system_worker.sql
 
 SET CONSTRAINTS ALL IMMEDIATE;
 \if :{?PERSIST_CONCURRENCY_FIXTURES}
