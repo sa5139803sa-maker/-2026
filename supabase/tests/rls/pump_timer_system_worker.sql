@@ -23,7 +23,7 @@ $timer_worker_acl$;
 -- next local day so the already-exercised current-day queue remains untouched.
 
 SET LOCAL ROLE authenticated;
-SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002', true);
+SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
 
 DO $create_system_worker_queue$
 DECLARE
@@ -60,13 +60,25 @@ DECLARE
   v_queue_id uuid := current_setting('test.system_worker_queue_id')::uuid;
   v_item_id uuid;
   v_unassigned_item_id uuid;
-  v_operator_id uuid := '10000000-0000-4000-8000-000000000002';
+  v_operator_id uuid;
   v_queue public.daily_queues%ROWTYPE;
 BEGIN
   SELECT q.* INTO v_queue
   FROM public.daily_queues q
   WHERE q.id = v_queue_id
   FOR UPDATE;
+
+  SELECT qi.assigned_operator_id INTO v_operator_id
+  FROM public.queue_items qi
+  WHERE qi.daily_queue_id = v_queue.id
+    AND qi.status = 'queued'
+  ORDER BY qi.sort_order, qi.id
+  LIMIT 1;
+
+  IF v_operator_id IS NULL THEN
+    RAISE EXCEPTION 'Worker fixture requires a first queued item with an assigned operator';
+  END IF;
+  PERFORM set_config('test.system_worker_operator_id', v_operator_id::text, true);
 
   INSERT INTO public.queue_items (
     daily_queue_id, organization_id, pump_id, source_type,
@@ -205,7 +217,7 @@ BEGIN
     SELECT 1 FROM public.pump_operations op
     WHERE op.id = v_operation_id
       AND op.status = 'running'
-      AND op.operator_id = '10000000-0000-4000-8000-000000000002'
+      AND op.operator_id = current_setting('test.system_worker_operator_id')::uuid
       AND op.current_power_source_id IS NOT NULL
   ) THEN
     RAISE EXCEPTION 'System-started operation has incorrect state, operator ownership, or power source';
@@ -330,7 +342,7 @@ $system_worker_completes_and_schedules$;
 -- The responsible operator can read system lifecycle events for their
 -- assigned item, but the event remains explicitly attributable to the worker.
 SET LOCAL ROLE authenticated;
-SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002', true);
+SELECT set_config('request.jwt.claim.sub', current_setting('test.system_worker_operator_id'), true);
 DO $operator_reads_system_worker_events$
 DECLARE
   v_queue_id uuid := current_setting('test.system_worker_queue_id')::uuid;
@@ -345,7 +357,7 @@ BEGIN
       AND EXISTS (
         SELECT 1 FROM public.queue_items qi
         WHERE qi.id = e.queue_item_id
-          AND qi.assigned_operator_id = '10000000-0000-4000-8000-000000000002'
+          AND qi.assigned_operator_id = current_setting('test.system_worker_operator_id')::uuid
       )
   ) OR NOT EXISTS (
     SELECT 1 FROM public.pump_operation_events e
@@ -451,7 +463,7 @@ DECLARE
   v_item_id uuid := current_setting('test.system_worker_unassigned_item_id')::uuid;
 BEGIN
   UPDATE public.queue_items
-  SET assigned_operator_id = '10000000-0000-4000-8000-000000000002'
+  SET assigned_operator_id = current_setting('test.system_worker_operator_id')::uuid
   WHERE id = v_item_id
     AND status = 'queued';
 
@@ -536,7 +548,7 @@ $system_worker_closes_queue$;
 -- events for their own queue item and operation, without receiving a user actor
 -- identity for the trusted worker.
 SET LOCAL ROLE authenticated;
-SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002', true);
+SELECT set_config('request.jwt.claim.sub', current_setting('test.system_worker_operator_id'), true);
 DO $system_worker_audit_visible_to_responsible_operator$
 DECLARE
   v_queue_id uuid := current_setting('test.system_worker_queue_id')::uuid;
@@ -566,7 +578,14 @@ $system_worker_audit_visible_to_responsible_operator$;
 
 -- A different operator in the same organization must not see the first
 -- operator's system-generated event merely because it has actor_type=system.
-SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000003', true);
+SELECT set_config(
+  'request.jwt.claim.sub',
+  CASE current_setting('test.system_worker_operator_id')
+    WHEN '10000000-0000-4000-8000-000000000002' THEN '10000000-0000-4000-8000-000000000003'
+    ELSE '10000000-0000-4000-8000-000000000002'
+  END,
+  true
+);
 DO $system_worker_audit_hidden_from_other_operator$
 DECLARE
   v_queue_id uuid := current_setting('test.system_worker_queue_id')::uuid;
