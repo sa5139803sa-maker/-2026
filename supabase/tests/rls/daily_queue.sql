@@ -967,7 +967,8 @@ BEGIN
   SELECT id INTO v_old_allocation_id
   FROM public.weekly_entitlement_allocations
   WHERE weekly_entitlement_cycle_id = v_old_cycle_id
-    AND allocation_date = v_old_cycle_start + 1;
+  ORDER BY allocation_date, id
+  LIMIT 1;
 
   IF NOT EXISTS (
     SELECT 1 FROM public.weekly_entitlement_cycles
