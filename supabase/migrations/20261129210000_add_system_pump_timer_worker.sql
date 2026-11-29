@@ -279,6 +279,7 @@ DECLARE
   v_next_item_id uuid;
   v_next_token uuid;
   v_now timestamptz;
+  v_scheduled_end_at timestamptz;
   v_block_reason text;
   v_found boolean;
   v_completed integer := 0;
@@ -335,6 +336,9 @@ BEGIN
     END IF;
 
     v_now := clock_timestamp();
+    v_scheduled_end_at := v_operation.started_at
+      + interval '1 minute' * v_operation.planned_minutes
+      + interval '1 second' * v_operation.paused_seconds;
     UPDATE public.pump_operations op
     SET status = 'completed',
         ended_at = v_now,
@@ -399,7 +403,13 @@ BEGIN
           UPDATE public.daily_queues
           SET status = 'running',
               auto_advance_queue_item_id = v_next_item_id,
-              auto_advance_at = v_now + interval '3 seconds',
+              -- Keep the transition deadline aligned with Android's
+              -- pre-scheduled sound (endAt - 2s, duration 5s). A delayed
+              -- cron tick must not shift the intended handover later.
+              auto_advance_at = GREATEST(
+                v_now,
+                v_scheduled_end_at + interval '3 seconds'
+              ),
               auto_advance_token = v_next_token,
               auto_advance_cancelled_at = NULL,
               queue_version = queue_version + 1,
@@ -410,7 +420,10 @@ BEGIN
             v_candidate.daily_queue_id, v_next_item_id, v_operation.organization_id,
             v_operation.pump_id, 'auto_advance_scheduled', NULL, NULL,
             jsonb_build_object(
-              'auto_advance_at', v_now + interval '3 seconds',
+              'auto_advance_at', GREATEST(
+                v_now,
+                v_scheduled_end_at + interval '3 seconds'
+              ),
               'auto_advance_token', v_next_token,
               'completed_operation_id', v_operation.id,
               'completion_source', 'pump_timer_worker'
