@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Droplets, LayoutDashboard, ShieldCheck, UsersRound, Globe2 } from "lucide-react";
+import { ClipboardList, Droplets, GitBranch, LayoutDashboard, ShieldCheck, UsersRound, Globe2 } from "lucide-react";
 import { LogoutButton } from "@/components/logout-button";
 
 type DashboardShellProps = {
@@ -39,10 +39,28 @@ export function DashboardShell({ role, displayName, children }: DashboardShellPr
               <span>صلاحيات المنصة</span>
             </div>
           ) : (
-            <div className="side-link" aria-label="حسابات الموظفين">
-              <UsersRound size={18} />
-              <span>حسابات الموظفين</span>
-            </div>
+            <>
+              <Link className="side-link" href="/organization/pumps">
+                <Droplets size={18} />
+                <span>الغواطس</span>
+              </Link>
+              <Link className="side-link" href="/organization/branches">
+                <GitBranch size={18} />
+                <span>التفرعات</span>
+              </Link>
+              <Link className="side-link" href="/organization/assignments">
+                <ClipboardList size={18} />
+                <span>تكليفات الغواطس</span>
+              </Link>
+              <Link className="side-link" href="/organization/subscribers">
+                <UsersRound size={18} />
+                <span>المشتركون</span>
+              </Link>
+              <Link className="side-link" href="/organization/users">
+                <UsersRound size={18} />
+                <span>حسابات الموظفين</span>
+              </Link>
+            </>
           )}
         </nav>
 
