@@ -244,7 +244,7 @@ $system_worker_starts_first_item$;
 -- Move the stored start time past its target to test server-side expiry without
 -- sleeping through a production-length filling session.
 UPDATE public.pump_operations
-SET started_at = clock_timestamp() - make_interval(mins => planned_minutes) - interval '10 seconds'
+SET started_at = clock_timestamp() - make_interval(mins => planned_minutes) - interval '1 second'
 WHERE id = current_setting('test.system_worker_first_operation_id')::uuid;
 
 DO $system_worker_completes_and_schedules$
@@ -471,7 +471,7 @@ END;
 $system_worker_starts_reassigned_item$;
 
 UPDATE public.pump_operations
-SET started_at = clock_timestamp() - make_interval(mins => planned_minutes) - interval '10 seconds'
+SET started_at = clock_timestamp() - make_interval(mins => planned_minutes) - interval '1 second'
 WHERE id = current_setting('test.system_worker_final_operation_id')::uuid;
 
 DO $system_worker_closes_queue$
