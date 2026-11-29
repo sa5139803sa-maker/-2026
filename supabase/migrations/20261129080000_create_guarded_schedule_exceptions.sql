@@ -288,6 +288,7 @@ BEGIN
   END IF;
 
   IF p_pump_id IS NULL
+     OR p_kind IS NULL
      OR p_kind NOT IN ('skip', 'move', 'add', 'adjust')
      OR char_length(btrim(COALESCE(p_reason, ''))) NOT BETWEEN 2 AND 240 THEN
     RAISE EXCEPTION 'A valid pump, exception type, and reason are required'
@@ -324,6 +325,10 @@ BEGIN
     END IF;
     IF p_kind = 'skip' AND p_planned_minutes IS NOT NULL THEN
       RAISE EXCEPTION 'A skip duration is derived from the original weekly allocation'
+        USING ERRCODE = '22023';
+    END IF;
+    IF p_kind = 'adjust' AND p_planned_minutes IS NULL THEN
+      RAISE EXCEPTION 'A duration adjustment requires a positive requested duration'
         USING ERRCODE = '22023';
     END IF;
     v_reference_date := p_source_date;
