@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - security/tenant-isolation-rls
+      - feature/schedule-exceptions
   pull_request:
     branches:
       - main
+      - integration/prelaunch-parallel
 
 permissions:
   contents: read
