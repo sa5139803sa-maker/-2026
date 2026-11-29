@@ -72,6 +72,20 @@ class PumpTimerForegroundService : Service() {
           stopServiceAndClearState(startId)
           return START_NOT_STICKY
         }
+
+        // A delayed pause from an older queue item must never replace the
+        // currently displayed timer. If the service has no matching active
+        // operation, stop an orphan start request rather than creating a
+        // paused notification for a session that was never started here.
+        val activeOperationId = preferences().getString(EXTRA_OPERATION_ID, null).orEmpty()
+        if (activeOperationId.isBlank()) {
+          stopServiceAndClearState(startId)
+          return START_NOT_STICKY
+        }
+        if (activeOperationId != operationId) {
+          return START_STICKY
+        }
+
         cancelExpiryCheck()
         preferences().edit()
           .putString(KEY_MODE, MODE_PAUSED)
