@@ -1,7 +1,8 @@
 -- OPT-IN INSTALLATION ONLY.
 -- Run this script in the Supabase SQL editor as postgres after:
 --   1) confirming pg_cron is enabled for the project,
---   2) confirming this Postgres build supports one-second pg_cron schedules,
+--   2) confirming the project runs Postgres 15.1.1.61 or later, which supports
+--      pg_cron intervals in the 1-59 second range,
 --   3) applying the timer-worker migration in a reviewed staging environment.
 -- Do not run this script against production without an explicit release decision.
 --
