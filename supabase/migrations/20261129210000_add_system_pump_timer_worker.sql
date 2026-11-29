@@ -579,7 +579,7 @@ BEGIN
 
       PERFORM water_management_private.append_queue_item_event(
         v_queue.id,
-        CASE WHEN v_item.id IS NOT NULL THEN v_item.id ELSE v_queue.auto_advance_queue_item_id END,
+        v_item.id,
         v_queue.organization_id, v_queue.pump_id,
         'auto_advance_cancelled', NULL,
         'تعذر بدء التشغيل التلقائي؛ يلزم تدخل المشغّل',
