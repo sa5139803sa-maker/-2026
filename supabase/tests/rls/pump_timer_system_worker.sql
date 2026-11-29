@@ -253,6 +253,8 @@ DECLARE
   v_queue_id uuid := current_setting('test.system_worker_queue_id')::uuid;
   v_operation_id uuid := current_setting('test.system_worker_first_operation_id')::uuid;
   v_next_item_id uuid;
+  v_expected_handover_at timestamptz;
+  v_actual_handover_at timestamptz;
 BEGIN
   v_result := water_management_private.process_pump_timer_system_jobs(10);
   IF (v_result->>'completed')::integer <> 1 THEN
@@ -289,12 +291,26 @@ BEGIN
     RAISE EXCEPTION 'System completion failed to close operation/power segment or consume weekly minutes with system audit';
   END IF;
 
-  SELECT auto_advance_queue_item_id INTO v_next_item_id
+  SELECT op.started_at
+    + interval '1 minute' * op.planned_minutes
+    + interval '1 second' * op.paused_seconds
+    + interval '3 seconds'
+  INTO v_expected_handover_at
+  FROM public.pump_operations op
+  WHERE op.id = v_operation_id;
+
+  SELECT auto_advance_queue_item_id, auto_advance_at
+  INTO v_next_item_id, v_actual_handover_at
   FROM public.daily_queues
   WHERE id = v_queue_id
     AND auto_advance_at > clock_timestamp()
     AND auto_advance_at <= clock_timestamp() + interval '3 seconds'
     AND auto_advance_token IS NOT NULL;
+
+  IF v_actual_handover_at IS DISTINCT FROM v_expected_handover_at THEN
+    RAISE EXCEPTION 'Server handover deadline must equal the persisted timer end plus three seconds (expected %, got %)',
+      v_expected_handover_at, v_actual_handover_at;
+  END IF;
 
   IF v_next_item_id IS NULL OR NOT EXISTS (
     SELECT 1 FROM public.queue_item_events e
