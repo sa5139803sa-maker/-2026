@@ -128,7 +128,7 @@ BEGIN
     'اختبار قاعدة البيانات: نقل الحصة إلى يوم آخر'
   );
 
-  SELECT id INTO v_move_source_allocation_id
+  SELECT a.id INTO v_move_source_allocation_id
   FROM public.weekly_entitlement_allocations a
   JOIN public.weekly_entitlement_cycles c ON c.id = a.weekly_entitlement_cycle_id
   WHERE c.weekly_schedule_id = '50000000-0000-4000-8000-000000000001'
@@ -137,7 +137,7 @@ BEGIN
     AND a.allocation_date = v_first_entry_date
     AND a.source_schedule_entry_id = '60000000-0000-4000-8000-000000000001';
 
-  SELECT id INTO v_move_target_allocation_id
+  SELECT a.id INTO v_move_target_allocation_id
   FROM public.weekly_entitlement_allocations a
   JOIN public.weekly_entitlement_cycles c ON c.id = a.weekly_entitlement_cycle_id
   WHERE c.weekly_schedule_id = '50000000-0000-4000-8000-000000000001'
