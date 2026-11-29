@@ -796,7 +796,7 @@ BEGIN
     s.branch_id,
     b.name,
     a.allocated_minutes,
-    1000000 + row_number() OVER (ORDER BY a.created_at, a.id)::integer - 1
+    2000000 + row_number() OVER (ORDER BY a.created_at, a.id)::integer - 1
   FROM public.weekly_entitlement_allocations a
   JOIN public.weekly_entitlement_cycles c
     ON c.id = a.weekly_entitlement_cycle_id
@@ -841,7 +841,7 @@ BEGIN
     e.branch_id,
     NULL,
     e.planned_minutes,
-    2000000 + row_number() OVER (ORDER BY e.created_at, e.id)::integer - 1
+    4000000 + row_number() OVER (ORDER BY e.created_at, e.id)::integer - 1
   FROM public.schedule_exceptions e
   WHERE e.organization_id = NEW.organization_id
     AND e.pump_id = NEW.pump_id
