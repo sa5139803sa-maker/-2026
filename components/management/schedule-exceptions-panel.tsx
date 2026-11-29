@@ -341,6 +341,8 @@ export function ScheduleExceptionsPanel({
           {loading ? <ActivityIndicator color={colors.brand.primary} /> : entries.length === 0 ? (
             <Text style={styles.empty}>لا توجد مواعيد أسبوعية لهذا اليوم في الإصدار النشط.</Text>
           ) : entries.map((entry) => {
+            const subscriber = Array.isArray(entry.subscribers) ? entry.subscribers[0] : entry.subscribers;
+            if (!subscriber) return null;
             const entryAllocation = allocations.find((item) => item.source_schedule_entry_id === entry.id);
             const selected = entry.id === selectedEntryId;
             const minutes = entryAllocation?.allocated_minutes ?? entry.planned_minutes;
@@ -351,9 +353,9 @@ export function ScheduleExceptionsPanel({
                 style={[styles.entry, selected && styles.entrySelected]}
               >
                 <View style={styles.entryDetails}>
-                  <Text style={styles.entryName}>{entry.subscribers.full_name}</Text>
+                  <Text style={styles.entryName}>{subscriber.full_name}</Text>
                   <Text style={styles.entryMeta}>
-                    رقم {String(entry.subscribers.subscriber_number).padStart(6, "0")} · {minutes} دقيقة متاحة بالتخصيص
+                    رقم {String(subscriber.subscriber_number).padStart(6, "0")} · {minutes} دقيقة بالتخصيص
                   </Text>
                 </View>
                 <View style={[styles.selectDot, selected && styles.selectDotActive]} />
