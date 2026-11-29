@@ -862,6 +862,73 @@ CREATE TRIGGER z_materialize_additional_schedule_exceptions
   FOR EACH ROW
   EXECUTE FUNCTION water_management_private.materialize_additional_schedule_exceptions();
 
+
+-- The weekly entitlement allocation remains the quota balance, while a
+-- one-date duration reduction changes what was planned for that daily report.
+-- Run after prepare_weekly_entitlement_report_item so this snapshot reflects
+-- the actual queue duration without rewriting the reusable schedule or quota.
+CREATE FUNCTION water_management_private.apply_schedule_exception_to_report_item()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $apply_schedule_exception_to_report_item$
+DECLARE
+  v_work_date date;
+  v_schedule_id uuid;
+  v_adjusted_minutes integer;
+BEGIN
+  IF NEW.entry_type <> 'weekly' OR NEW.schedule_entry_id IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT r.work_date INTO v_work_date
+  FROM public.daily_work_reports r
+  WHERE r.id = NEW.daily_work_report_id
+    AND r.organization_id = NEW.organization_id
+    AND r.pump_id = NEW.pump_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Daily report not found while applying its schedule exception'
+      USING ERRCODE = '23503';
+  END IF;
+
+  SELECT e.weekly_schedule_id INTO v_schedule_id
+  FROM public.schedule_entries e
+  WHERE e.id = NEW.schedule_entry_id
+    AND e.organization_id = NEW.organization_id
+    AND e.pump_id = NEW.pump_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Schedule entry not found while applying its report duration'
+      USING ERRCODE = '23503';
+  END IF;
+
+  SELECT se.planned_minutes INTO v_adjusted_minutes
+  FROM public.schedule_exceptions se
+  WHERE se.organization_id = NEW.organization_id
+    AND se.pump_id = NEW.pump_id
+    AND se.weekly_schedule_id = v_schedule_id
+    AND se.exception_kind = 'adjust'
+    AND se.source_date = v_work_date
+    AND se.schedule_entry_id = NEW.schedule_entry_id;
+
+  IF FOUND THEN
+    NEW.scheduled_minutes := v_adjusted_minutes;
+  END IF;
+
+  RETURN NEW;
+END;
+$apply_schedule_exception_to_report_item$;
+
+REVOKE ALL ON FUNCTION water_management_private.apply_schedule_exception_to_report_item()
+  FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE TRIGGER z_apply_schedule_exception_to_report_item
+  BEFORE INSERT OR UPDATE ON public.daily_work_report_items
+  FOR EACH ROW
+  EXECUTE FUNCTION water_management_private.apply_schedule_exception_to_report_item();
+
 COMMENT ON TABLE public.schedule_exceptions IS
   'Append-only, manager-authored one-date exceptions for a recurring weekly schedule. Queue generation materializes them without mutating the recurring template.';
 COMMENT ON FUNCTION public.create_schedule_exception(
