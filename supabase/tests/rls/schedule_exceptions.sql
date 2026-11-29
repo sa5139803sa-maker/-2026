@@ -1,0 +1,305 @@
+-- End-to-end database coverage for one-off schedule exceptions.
+-- Included by tenant_isolation.sql after daily_queue.sql has activated the
+-- existing fixture schedule and created today's queue. All test dates below
+-- are in future weekly cycles so they do not alter the queue/reassignment
+-- fixtures used by the remainder of the isolation suite.
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
+
+DO $schedule_exception_database_contract$
+DECLARE
+  v_today date := (clock_timestamp() AT TIME ZONE 'Asia/Hebron')::date;
+  v_iso_weekday integer := extract(isodow FROM (clock_timestamp() AT TIME ZONE 'Asia/Hebron')::date)::integer;
+  v_current_week_start date;
+  v_test_cycle_start date;
+  v_adjust_cycle_start date;
+  v_first_entry_date date;
+  v_second_entry_date date;
+  v_move_target_date date;
+  v_adjust_date date;
+  v_target_offset integer;
+  v_skip_allocation_id uuid;
+  v_move_source_allocation_id uuid;
+  v_move_target_allocation_id uuid;
+  v_adjust_allocation_id uuid;
+  v_move_queue_id uuid;
+  v_skip_queue_id uuid;
+  v_adjust_queue_id uuid;
+  v_skip_minutes integer;
+  v_forfeited_minutes integer;
+  v_remaining_minutes integer;
+  v_rejected boolean;
+  v_visible_count integer;
+  v_queue_item_count integer;
+  v_guest_count integer;
+  v_planned_minutes integer;
+BEGIN
+  v_current_week_start := v_today - ((v_iso_weekday - 1 + 7) % 7);
+  -- Skip and move are exercised in a complete future week, while adjustment
+  -- uses the following cycle so each independent scenario starts untouched.
+  v_test_cycle_start := v_current_week_start + 14;
+  v_adjust_cycle_start := v_test_cycle_start + 7;
+
+  v_first_entry_date := v_test_cycle_start + (v_iso_weekday - 1);
+  v_second_entry_date := v_test_cycle_start + ((v_iso_weekday % 7));
+  v_adjust_date := v_adjust_cycle_start + (v_iso_weekday - 1);
+
+  -- Find a day with no recurring entry for this subscriber. The move is
+  -- intentionally routed to this date to test queue materialization of a
+  -- transferred allocation whose schedule_entry_id is NULL.
+  SELECT candidate.offset_days
+  INTO v_target_offset
+  FROM generate_series(0, 6) AS candidate(offset_days)
+  WHERE NOT EXISTS (
+    SELECT 1
+    FROM public.schedule_entries e
+    WHERE e.weekly_schedule_id = '50000000-0000-4000-8000-000000000001'
+      AND e.subscriber_id = '30000000-0000-4000-8000-000000000001'
+      AND e.weekday = extract(isodow FROM (v_test_cycle_start + candidate.offset_days))::integer
+  )
+  ORDER BY candidate.offset_days
+  LIMIT 1;
+
+  IF v_target_offset IS NULL THEN
+    RAISE EXCEPTION 'The integration fixture needs one weekday without a recurring entry';
+  END IF;
+  v_move_target_date := v_test_cycle_start + v_target_offset;
+
+  -- 1. Skip: the full unused daily allocation becomes an explicit forfeiture.
+  PERFORM public.create_schedule_exception(
+    '20000000-0000-4000-8000-000000000001',
+    'skip',
+    v_second_entry_date,
+    NULL,
+    '60000000-0000-4000-8000-000000000004',
+    '30000000-0000-4000-8000-000000000001',
+    NULL,
+    NULL,
+    'اختبار قاعدة البيانات: تخطي حصة أسبوعية'
+  );
+
+  SELECT a.id, a.allocated_minutes, c.forfeited_minutes, c.remaining_minutes
+  INTO v_skip_allocation_id, v_skip_minutes, v_forfeited_minutes, v_remaining_minutes
+  FROM public.weekly_entitlement_allocations a
+  JOIN public.weekly_entitlement_cycles c
+    ON c.id = a.weekly_entitlement_cycle_id
+  WHERE c.weekly_schedule_id = '50000000-0000-4000-8000-000000000001'
+    AND c.cycle_start = v_test_cycle_start
+    AND c.subscriber_id = '30000000-0000-4000-8000-000000000001'
+    AND a.allocation_date = v_second_entry_date
+    AND a.source_schedule_entry_id = '60000000-0000-4000-8000-000000000004';
+
+  IF v_skip_allocation_id IS NULL
+     OR v_skip_minutes <> 0
+     OR v_forfeited_minutes <> 15
+     OR v_remaining_minutes <> 30
+     OR NOT EXISTS (
+       SELECT 1
+       FROM public.weekly_entitlement_events
+       WHERE weekly_entitlement_cycle_id = (
+         SELECT c.id FROM public.weekly_entitlement_cycles c
+         WHERE c.weekly_schedule_id = '50000000-0000-4000-8000-000000000001'
+           AND c.cycle_start = v_test_cycle_start
+           AND c.subscriber_id = '30000000-0000-4000-8000-000000000001'
+       )
+         AND event_type = 'scheduled_item_skipped'
+         AND minutes = 15
+     ) THEN
+    RAISE EXCEPTION 'Skip did not forfeit exactly 15 minutes and reduce the real weekly remainder';
+  END IF;
+
+  -- 2. Move: transfer the complete unused weekly allocation to a day with no
+  -- recurring schedule entry; its queue item is materialized when that day
+  -- is generated, not lost as an invisible ledger-only balance.
+  PERFORM public.create_schedule_exception(
+    '20000000-0000-4000-8000-000000000001',
+    'move',
+    v_first_entry_date,
+    v_move_target_date,
+    '60000000-0000-4000-8000-000000000001',
+    '30000000-0000-4000-8000-000000000001',
+    NULL,
+    30,
+    'اختبار قاعدة البيانات: نقل الحصة إلى يوم آخر'
+  );
+
+  SELECT id INTO v_move_source_allocation_id
+  FROM public.weekly_entitlement_allocations a
+  JOIN public.weekly_entitlement_cycles c ON c.id = a.weekly_entitlement_cycle_id
+  WHERE c.weekly_schedule_id = '50000000-0000-4000-8000-000000000001'
+    AND c.cycle_start = v_test_cycle_start
+    AND c.subscriber_id = '30000000-0000-4000-8000-000000000001'
+    AND a.allocation_date = v_first_entry_date
+    AND a.source_schedule_entry_id = '60000000-0000-4000-8000-000000000001';
+
+  SELECT id INTO v_move_target_allocation_id
+  FROM public.weekly_entitlement_allocations a
+  JOIN public.weekly_entitlement_cycles c ON c.id = a.weekly_entitlement_cycle_id
+  WHERE c.weekly_schedule_id = '50000000-0000-4000-8000-000000000001'
+    AND c.cycle_start = v_test_cycle_start
+    AND c.subscriber_id = '30000000-0000-4000-8000-000000000001'
+    AND a.allocation_date = v_move_target_date
+    AND a.source_schedule_entry_id IS NULL;
+
+  IF v_move_source_allocation_id IS NULL
+     OR v_move_target_allocation_id IS NULL
+     OR (SELECT allocated_minutes FROM public.weekly_entitlement_allocations
+         WHERE id = v_move_source_allocation_id) <> 0
+     OR (SELECT allocated_minutes FROM public.weekly_entitlement_allocations
+         WHERE id = v_move_target_allocation_id) <> 30 THEN
+    RAISE EXCEPTION 'Move did not atomically move the full 30-minute allocation to the target day';
+  END IF;
+
+  -- 3. Additional guest session: it is part of the queue and report snapshot,
+  -- but never changes the subscriber's weekly quota.
+  PERFORM public.create_schedule_exception(
+    '20000000-0000-4000-8000-000000000001',
+    'add',
+    NULL,
+    v_move_target_date,
+    NULL,
+    NULL,
+    'ضيف اختبار استثناء الجدول',
+    12,
+    'اختبار قاعدة البيانات: حصة ضيف إضافية'
+  );
+
+  -- 4. Adjust: lower the visible queue timer for a later weekly occurrence.
+  -- The original weekly ledger balance remains available for a later transfer
+  -- or approved reconciliation; no recurring template row is changed.
+  PERFORM public.create_schedule_exception(
+    '20000000-0000-4000-8000-000000000001',
+    'adjust',
+    v_adjust_date,
+    NULL,
+    '60000000-0000-4000-8000-000000000001',
+    '30000000-0000-4000-8000-000000000001',
+    NULL,
+    25,
+    'اختبار قاعدة البيانات: تعديل مدة الحصة'
+  );
+
+  SELECT a.id INTO v_adjust_allocation_id
+  FROM public.weekly_entitlement_allocations a
+  JOIN public.weekly_entitlement_cycles c ON c.id = a.weekly_entitlement_cycle_id
+  WHERE c.weekly_schedule_id = '50000000-0000-4000-8000-000000000001'
+    AND c.cycle_start = v_adjust_cycle_start
+    AND c.subscriber_id = '30000000-0000-4000-8000-000000000001'
+    AND a.allocation_date = v_adjust_date
+    AND a.source_schedule_entry_id = '60000000-0000-4000-8000-000000000001';
+
+  IF v_adjust_allocation_id IS NULL
+     OR (SELECT allocated_minutes FROM public.weekly_entitlement_allocations
+         WHERE id = v_adjust_allocation_id) <> 30
+     OR (SELECT planned_minutes FROM public.schedule_entries
+         WHERE id = '60000000-0000-4000-8000-000000000001') <> 30 THEN
+    RAISE EXCEPTION 'Duration adjustment mutated the recurring schedule or weekly entitlement balance';
+  END IF;
+
+  -- Manager-only authority and append-only history are enforced at the DB
+  -- boundary, not merely hidden by the web interface.
+  PERFORM set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002', true);
+  v_rejected := false;
+  BEGIN
+    PERFORM public.create_schedule_exception(
+      '20000000-0000-4000-8000-000000000001',
+      'skip', v_adjust_date, NULL,
+      '60000000-0000-4000-8000-000000000001',
+      '30000000-0000-4000-8000-000000000001',
+      NULL, NULL, 'يجب رفض صلاحية المشغّل'
+    );
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'An operator was allowed to create a manager-only schedule exception';
+  END IF;
+
+  SELECT count(*)::integer INTO v_visible_count
+  FROM public.schedule_exceptions
+  WHERE organization_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  IF v_visible_count <> 0 THEN
+    RAISE EXCEPTION 'Operator can read manager-only schedule exception history';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
+  v_rejected := false;
+  BEGIN
+    UPDATE public.schedule_exceptions
+    SET reason = 'محاولة تعديل سجل التدقيق'
+    WHERE organization_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'Direct UPDATE on append-only schedule exception history was allowed';
+  END IF;
+
+  v_rejected := false;
+  BEGIN
+    DELETE FROM public.schedule_exceptions
+    WHERE organization_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'Direct DELETE on append-only schedule exception history was allowed';
+  END IF;
+
+  -- Generate all three queues only after exceptions have been recorded.
+  -- Skip must omit the old item; move/add must materialize two distinct rows;
+  -- adjust must override only the one-date planned duration.
+  v_skip_queue_id := public.generate_daily_queue(
+    '20000000-0000-4000-8000-000000000001', v_second_entry_date
+  );
+  SELECT count(*)::integer INTO v_queue_item_count
+  FROM public.queue_items
+  WHERE daily_queue_id = v_skip_queue_id
+    AND subscriber_id = '30000000-0000-4000-8000-000000000001'
+    AND schedule_entry_id = '60000000-0000-4000-8000-000000000004';
+  IF v_queue_item_count <> 0 THEN
+    RAISE EXCEPTION 'Skipped weekly appointment still appeared in the generated daily queue';
+  END IF;
+
+  v_move_queue_id := public.generate_daily_queue(
+    '20000000-0000-4000-8000-000000000001', v_move_target_date
+  );
+  SELECT count(*)::integer INTO v_queue_item_count
+  FROM public.queue_items
+  WHERE daily_queue_id = v_move_queue_id
+    AND source_type = 'weekly_reassigned'
+    AND weekly_entitlement_allocation_id = v_move_target_allocation_id
+    AND planned_minutes = 30;
+  SELECT count(*)::integer INTO v_guest_count
+  FROM public.queue_items
+  WHERE daily_queue_id = v_move_queue_id
+    AND source_type = 'additional_guest'
+    AND subscriber_name_snapshot = 'ضيف اختبار استثناء الجدول'
+    AND planned_minutes = 12;
+  IF v_queue_item_count <> 1 OR v_guest_count <> 1 THEN
+    RAISE EXCEPTION 'Moved weekly allocation or one-off guest session was not materialized exactly once';
+  END IF;
+
+  v_adjust_queue_id := public.generate_daily_queue(
+    '20000000-0000-4000-8000-000000000001', v_adjust_date
+  );
+  SELECT qi.planned_minutes INTO v_planned_minutes
+  FROM public.queue_items qi
+  WHERE qi.daily_queue_id = v_adjust_queue_id
+    AND qi.schedule_entry_id = '60000000-0000-4000-8000-000000000001'
+    AND qi.subscriber_id = '30000000-0000-4000-8000-000000000001';
+  IF v_planned_minutes <> 25 THEN
+    RAISE EXCEPTION 'One-date duration adjustment did not override the queue item: %', v_planned_minutes;
+  END IF;
+
+  SELECT count(*)::integer INTO v_visible_count
+  FROM public.schedule_exceptions
+  WHERE organization_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  IF v_visible_count <> 4 THEN
+    RAISE EXCEPTION 'Manager exception audit should contain exactly four immutable records, got %', v_visible_count;
+  END IF;
+END;
+$schedule_exception_database_contract$;
+
+RESET ROLE;
