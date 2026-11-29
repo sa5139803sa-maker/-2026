@@ -948,16 +948,20 @@ function OperationsScreenContent() {
       && organizationId
       && selectedPumpId
     ) {
-      const persistedResult = await pumpOperationsRepository.listPumpOperations(
-        organizationId,
-        selectedPumpId,
-        localOperationDate(),
-      );
-      const persistedOperation = (persistedResult.data ?? []).find(
-        (operation) => operation.id === activeOperation.id,
-      );
-      if (!persistedResult.error && persistedOperation?.status === "completed") {
-        actionError = null;
+      try {
+        const persistedResult = await pumpOperationsRepository.listPumpOperations(
+          organizationId,
+          selectedPumpId,
+          localOperationDate(),
+        );
+        const persistedOperation = (persistedResult.data ?? []).find(
+          (operation) => operation.id === activeOperation.id,
+        );
+        if (!persistedResult.error && persistedOperation?.status === "completed") {
+          actionError = null;
+        }
+      } catch (reconcileError) {
+        console.warn("Could not reconcile a completion already processed by the server worker.", reconcileError);
       }
     }
 
