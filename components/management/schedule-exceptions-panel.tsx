@@ -57,6 +57,10 @@ function weekdayOf(date: string) {
   return new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
 }
 
+function cycleStart(date: string, weekStartsOn: number) {
+  return shiftDate(date, -((weekdayOf(date) - weekStartsOn + 7) % 7));
+}
+
 function validDate(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const [year, month, day] = value.split("-").map(Number);
@@ -234,6 +238,10 @@ export function ScheduleExceptionsPanel({
       } else if (kind === "move") {
         if (!validDate(targetDate) || targetDate === date) {
           setError("أدخل تاريخًا مستهدفًا صحيحًا ومختلفًا عن تاريخ الموعد.");
+          return;
+        }
+        if (cycleStart(targetDate, weekStartsOn) !== cycleStart(date, weekStartsOn)) {
+          setError("يجب أن يبقى الموعد المنقول داخل الأسبوع نفسه.");
           return;
         }
         if (currentMinutes < 1 || availableMinutes !== currentMinutes) {
