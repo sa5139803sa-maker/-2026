@@ -27,7 +27,7 @@ SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001
 
 DO $create_system_worker_queue$
 DECLARE
-  v_today date := (clock_timestamp() AT TIME ZONE 'Asia/Hebron')::date;
+  v_today date := current_setting('test.daily_queue_work_date')::date;
   v_queue_id uuid;
   v_item_count integer;
 BEGIN
