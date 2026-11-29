@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - security/tenant-isolation-rls
+      - feature/offline-first-foundation
   pull_request:
     branches:
       - main
