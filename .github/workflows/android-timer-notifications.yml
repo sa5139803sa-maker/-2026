@@ -88,7 +88,34 @@ jobs:
 
       - name: Assemble Android debug APK
         working-directory: android
-        run: ./gradlew --no-daemon assembleDebug
+        run: ./gradlew --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a assembleDebug
+
+      - name: Verify APK targets Android phone ABIs only
+        shell: bash
+        run: |
+          apk="android/app/build/outputs/apk/debug/app-debug.apk"
+          entries="$(unzip -Z1 "$apk" | grep '^lib/' | cut -d/ -f2 | sort -u)"
+          printf '%s\\n' "$entries"
+          if ! grep --fixed-strings --quiet "arm64-v8a" <<<"$entries"; then
+            echo "The APK is missing arm64-v8a support."
+            exit 1
+          fi
+          if ! grep --fixed-strings --quiet "armeabi-v7a" <<<"$entries"; then
+            echo "The APK is missing armeabi-v7a support."
+            exit 1
+          fi
+          if grep -Eq '^(x86|x86_64)
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-pump-timer-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+ <<<"$entries"; then
+            echo "The phone APK unexpectedly contains emulator-only ABIs."
+            exit 1
+          fi
+          echo "Phone ABI packaging verified."
 
       - name: Upload APK for physical-device verification
         uses: actions/upload-artifact@v4
