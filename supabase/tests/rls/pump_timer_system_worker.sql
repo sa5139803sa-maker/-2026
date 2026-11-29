@@ -563,6 +563,32 @@ BEGIN
   END IF;
 END;
 $system_worker_audit_visible_to_responsible_operator$;
+
+-- A different operator in the same organization must not see the first
+-- operator's system-generated event merely because it has actor_type=system.
+SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000003', true);
+DO $system_worker_audit_hidden_from_other_operator$
+DECLARE
+  v_queue_id uuid := current_setting('test.system_worker_queue_id')::uuid;
+  v_item_id uuid := current_setting('test.system_worker_unassigned_item_id')::uuid;
+  v_operation_id uuid := current_setting('test.system_worker_final_operation_id')::uuid;
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM public.queue_item_events e
+    WHERE e.daily_queue_id = v_queue_id
+      AND e.queue_item_id = v_item_id
+      AND e.event_type = 'started'
+      AND e.actor_type = 'system'
+  ) OR EXISTS (
+    SELECT 1 FROM public.pump_operation_events e
+    WHERE e.operation_id = v_operation_id
+      AND e.event_type = 'completed'
+      AND e.actor_type = 'system'
+  ) THEN
+    RAISE EXCEPTION 'A different operator can read another operator system audit events';
+  END IF;
+END;
+$system_worker_audit_hidden_from_other_operator$;
 RESET ROLE;
 SELECT set_config('request.jwt.claim.sub', '', true);
 SELECT set_config('request.jwt.claims', '', true);
