@@ -212,6 +212,7 @@ function OperationsScreenContent() {
   const [weeklyTransferReason, setWeeklyTransferReason] = useState("");
   const [weeklyTransferTargetDate, setWeeklyTransferTargetDate] = useState(localOperationDate());
   const autoAdvanceInFlight = useRef<string | null>(null);
+  const autoCompletionLastAttempt = useRef<{ operationId: string; at: number } | null>(null);
   const [alertSettings, setAlertSettings] = useState<AlertSettings | null>(null);
   const [pauseReason, setPauseReason] = useState("");
   const [extensionMinutes, setExtensionMinutes] = useState("5");
@@ -1265,17 +1266,26 @@ function OperationsScreenContent() {
     setBusy(false);
   };
 
-  const autoCompletedOperationId = useRef<string | null>(null);
   useEffect(() => {
     if (
       !activeOperation ||
       activeOperation.status !== "running" ||
       remainingSeconds > 0 ||
-      busy ||
-      autoCompletedOperationId.current === activeOperation.id
+      busy
     ) return;
 
-    autoCompletedOperationId.current = activeOperation.id;
+    // Retry transient completion failures while the app is active. A failed RPC
+    // must not permanently suppress completion for this operation.
+    const previousAttempt = autoCompletionLastAttempt.current;
+    if (
+      previousAttempt?.operationId === activeOperation.id &&
+      Date.now() - previousAttempt.at < 15_000
+    ) return;
+
+    autoCompletionLastAttempt.current = {
+      operationId: activeOperation.id,
+      at: Date.now(),
+    };
     void runAction("complete_pump_operation");
   }, [activeOperation, remainingSeconds, busy, runAction]);
 
