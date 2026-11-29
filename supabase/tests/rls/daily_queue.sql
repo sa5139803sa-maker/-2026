@@ -31,7 +31,8 @@ BEGIN
   -- makes the following +1/+3 day transfer cases valid on every weekday,
   -- while queue-generation and add-item guards still see today's real date.
   UPDATE public.weekly_schedules
-  SET week_starts_on = v_weekday,
+  SET effective_from = v_today - 7,
+      week_starts_on = v_weekday,
       status = 'active'
   WHERE id = '50000000-0000-4000-8000-000000000001';
 END;
