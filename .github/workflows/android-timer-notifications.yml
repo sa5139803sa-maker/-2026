@@ -110,6 +110,42 @@ jobs:
           fi
           echo "Phone ABI packaging verified."
 
+      - name: Verify package version and signing identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="android/app/build/outputs/apk/debug/app-debug.apk"
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$sdk_root" ]]; then
+            echo "Android SDK root is unavailable."
+            exit 1
+          fi
+          build_tools="$(find "$sdk_root/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          aapt="$build_tools/aapt"
+          apksigner="$build_tools/apksigner"
+          if [[ ! -x "$aapt" || ! -x "$apksigner" ]]; then
+            echo "Android build-tools aapt/apksigner are unavailable."
+            exit 1
+          fi
+
+          badging="$("$aapt" dump badging "$apk")"
+          expected_package="com.anonymous.boltexponativewind"
+          expected_version_code="2"
+          if ! grep --fixed-strings --quiet "package: name='$expected_package' versionCode='$expected_version_code'" <<< "$badging"; then
+            echo "APK package/version mismatch. Expected $expected_package versionCode $expected_version_code."
+            grep "^package:" <<< "$badging" || true
+            exit 1
+          fi
+
+          certs="$("$apksigner" verify --print-certs "$apk")"
+          expected_cert="fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c"
+          if ! grep --fixed-strings --ignore-case --quiet "Signer #1 certificate SHA-256 digest: $expected_cert" <<< "$certs"; then
+            echo "APK signing certificate changed; refusing to publish an update-incompatible artifact."
+            grep "Signer #1 certificate" <<< "$certs" || true
+            exit 1
+          fi
+          echo "APK package, versionCode, and signing certificate verified."
+
       - name: Upload APK for physical-device verification
         uses: actions/upload-artifact@v4
         with:
