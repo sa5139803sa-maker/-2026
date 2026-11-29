@@ -611,3 +611,52 @@ $system_worker_audit_hidden_from_other_operator$;
 RESET ROLE;
 SELECT set_config('request.jwt.claim.sub', '', true);
 SELECT set_config('request.jwt.claims', '', true);
+
+-- The tenant suite deletes this pump immediately after this include. Remove
+-- the worker-specific queue and operation graph first so its RESTRICT foreign
+-- keys do not make the later pump teardown depend on cascade ordering.
+DO $cleanup_system_worker_fixture$
+DECLARE
+  v_queue_id uuid := current_setting('test.system_worker_queue_id')::uuid;
+  v_organization_id uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  v_pump_id uuid := '20000000-0000-4000-8000-000000000001';
+BEGIN
+  DELETE FROM public.queue_item_events
+  WHERE daily_queue_id = v_queue_id;
+
+  DELETE FROM public.queue_items
+  WHERE daily_queue_id = v_queue_id;
+
+  DELETE FROM public.daily_queues
+  WHERE id = v_queue_id;
+
+  DELETE FROM public.pump_operation_power_segments
+  WHERE operation_id IN (
+    SELECT op.id FROM public.pump_operations op
+    WHERE op.organization_id = v_organization_id
+      AND op.pump_id = v_pump_id
+  );
+
+  DELETE FROM public.pump_operation_events
+  WHERE operation_id IN (
+    SELECT op.id FROM public.pump_operations op
+    WHERE op.organization_id = v_organization_id
+      AND op.pump_id = v_pump_id
+  );
+
+  DELETE FROM public.pump_operations
+  WHERE organization_id = v_organization_id
+    AND pump_id = v_pump_id;
+
+  IF EXISTS (
+    SELECT 1 FROM public.queue_items
+    WHERE daily_queue_id = v_queue_id
+  ) OR EXISTS (
+    SELECT 1 FROM public.pump_operations
+    WHERE organization_id = v_organization_id
+      AND pump_id = v_pump_id
+  ) THEN
+    RAISE EXCEPTION 'Timer worker fixture cleanup left queue or operation rows behind';
+  END IF;
+END;
+$cleanup_system_worker_fixture$;
