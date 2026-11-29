@@ -839,10 +839,14 @@ BEGIN
     e.subscriber_id,
     e.subscriber_name_snapshot,
     e.branch_id,
-    NULL,
+    b.name,
     e.planned_minutes,
     4000000 + row_number() OVER (ORDER BY e.created_at, e.id)::integer - 1
   FROM public.schedule_exceptions e
+  LEFT JOIN public.branches b
+    ON b.id = e.branch_id
+   AND b.organization_id = e.organization_id
+   AND b.pump_id = e.pump_id
   WHERE e.organization_id = NEW.organization_id
     AND e.pump_id = NEW.pump_id
     AND e.weekly_schedule_id = NEW.weekly_schedule_id
