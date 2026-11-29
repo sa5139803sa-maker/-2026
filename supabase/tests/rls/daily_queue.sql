@@ -790,12 +790,29 @@ DECLARE
   v_source_allocation_id uuid;
   v_target_allocation_id uuid;
   v_report_operator_id uuid;
+  v_actor_id uuid := '10000000-0000-4000-8000-000000000001';
 BEGIN
-  SELECT c.id, c.cycle_start
-  INTO v_cycle_id, v_cycle_start
+  SELECT weekly_cycle_start INTO v_cycle_start
+  FROM public.daily_queues
+  WHERE id = current_setting('test.daily_queue_id')::uuid;
+
+  -- Exercise a future date after the fixture subscriber's current operator
+  -- assignment became effective. A past date before the first assignment
+  -- correctly has no responsible operator and cannot accept a report row.
+  v_cycle_start := v_cycle_start + 7;
+  PERFORM water_management_private.ensure_weekly_entitlement_cycle(
+    '50000000-0000-4000-8000-000000000001',
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    '20000000-0000-4000-8000-000000000001',
+    v_cycle_start,
+    v_actor_id
+  );
+
+  SELECT c.id INTO v_cycle_id
   FROM public.weekly_entitlement_cycles c
   WHERE c.weekly_schedule_id = '50000000-0000-4000-8000-000000000001'
-    AND c.subscriber_id = '30000000-0000-4000-8000-000000000001';
+    AND c.subscriber_id = '30000000-0000-4000-8000-000000000001'
+    AND c.cycle_start = v_cycle_start;
 
   SELECT a.id INTO v_source_allocation_id
   FROM public.weekly_entitlement_allocations a
