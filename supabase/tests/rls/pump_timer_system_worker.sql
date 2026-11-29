@@ -49,10 +49,12 @@ BEGIN
 END;
 $create_system_worker_queue$;
 RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+SELECT set_config('request.jwt.claims', '', true);
 
--- Add a second registered-to-this-operator-style guest item as the fixture
--- owner. The guest queue trigger intentionally leaves manager-created guests
--- unassigned; the test explicitly snapshots the operator so auto-start is safe.
+-- Add a second manager-created guest item as the fixture owner. Its queue
+-- trigger leaves it unassigned; the test explicitly snapshots the operator so
+-- the worker must validate the responsible operator before automatic start.
 DO $prepare_system_worker_queue$
 DECLARE
   v_queue_id uuid := current_setting('test.system_worker_queue_id')::uuid;
