@@ -2,6 +2,39 @@ import { supabase } from "@/lib/supabase";
 
 export type WeeklyScheduleStatus = "draft" | "active" | "archived";
 
+export type ScheduleExceptionKind = "skip" | "move" | "add" | "adjust";
+
+export type ScheduleExceptionRecord = {
+  id: string;
+  organization_id: string;
+  pump_id: string;
+  weekly_schedule_id: string;
+  exception_kind: ScheduleExceptionKind;
+  source_date: string | null;
+  target_date: string | null;
+  schedule_entry_id: string | null;
+  subscriber_id: string | null;
+  subscriber_name_snapshot: string;
+  branch_id: string | null;
+  source_type: "weekly" | "weekly_reassigned" | "additional_registered" | "additional_guest";
+  planned_minutes: number;
+  reason: string;
+  actor_id: string;
+  created_at: string;
+};
+
+export type CreateScheduleExceptionInput = {
+  pumpId: string;
+  kind: ScheduleExceptionKind;
+  sourceDate?: string | null;
+  targetDate?: string | null;
+  scheduleEntryId?: string | null;
+  subscriberId?: string | null;
+  subscriberName?: string | null;
+  plannedMinutes?: number | null;
+  reason: string;
+};
+
 export type WeeklySchedulePump = {
   id: string;
   name: string;
@@ -109,6 +142,30 @@ export const weeklySchedulesRepository = {
       allocations: allocationsBySubscriber.get(member.subscriber_id) ?? [],
     }));
     return { data: members, error: null };
+  },
+
+  listExceptions(organizationId: string, pumpId: string, scheduleId: string) {
+    return supabase
+      .from("schedule_exceptions")
+      .select("id,organization_id,pump_id,weekly_schedule_id,exception_kind,source_date,target_date,schedule_entry_id,subscriber_id,subscriber_name_snapshot,branch_id,source_type,planned_minutes,reason,actor_id,created_at")
+      .eq("organization_id", organizationId)
+      .eq("pump_id", pumpId)
+      .eq("weekly_schedule_id", scheduleId)
+      .order("created_at", { ascending: false });
+  },
+
+  createException(args: CreateScheduleExceptionInput) {
+    return supabase.rpc("create_schedule_exception", {
+      p_pump_id: args.pumpId,
+      p_kind: args.kind,
+      p_source_date: args.sourceDate ?? null,
+      p_target_date: args.targetDate ?? null,
+      p_schedule_entry_id: args.scheduleEntryId ?? null,
+      p_subscriber_id: args.subscriberId ?? null,
+      p_subscriber_name: args.subscriberName ?? null,
+      p_planned_minutes: args.plannedMinutes ?? null,
+      p_reason: args.reason.trim(),
+    });
   },
 
   saveDraft(args: {
