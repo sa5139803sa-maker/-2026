@@ -946,18 +946,13 @@ function OperationsScreenContent() {
       action === "complete_pump_operation"
       && actionError?.code === "P0002"
       && organizationId
-      && selectedPumpId
     ) {
       try {
-        const persistedResult = await pumpOperationsRepository.listPumpOperations(
+        const persistedResult = await pumpOperationsRepository.getOperationStatus(
           organizationId,
-          selectedPumpId,
-          localOperationDate(),
+          activeOperation.id,
         );
-        const persistedOperation = (persistedResult.data ?? []).find(
-          (operation) => operation.id === activeOperation.id,
-        );
-        if (!persistedResult.error && persistedOperation?.status === "completed") {
+        if (!persistedResult.error && persistedResult.data?.status === "completed") {
           actionError = null;
         }
       } catch (reconcileError) {
@@ -1019,7 +1014,6 @@ function OperationsScreenContent() {
     organizationId,
     pauseReason,
     resumePowerSourceId,
-    selectedPumpId,
   ]);
 
   const reloadSurveySeed = async (date: string, requestedOperatorId?: string) => {
