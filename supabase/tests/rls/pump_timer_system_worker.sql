@@ -1,0 +1,303 @@
+-- Exercise the trusted database timer worker in the same rollback-only
+-- transaction as the tenant-isolation suite. The fixture deliberately uses the
+-- next local day so the already-exercised current-day queue remains untouched.
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002', true);
+
+DO $create_system_worker_queue$
+DECLARE
+  v_today date := (clock_timestamp() AT TIME ZONE 'Asia/Hebron')::date;
+  v_queue_id uuid;
+  v_item_count integer;
+BEGIN
+  v_queue_id := public.generate_daily_queue(
+    '20000000-0000-4000-8000-000000000001',
+    v_today + 1
+  );
+
+  SELECT count(*)::integer INTO v_item_count
+  FROM public.queue_items
+  WHERE daily_queue_id = v_queue_id
+    AND status = 'queued';
+
+  IF v_item_count <> 1 THEN
+    RAISE EXCEPTION 'Expected one generated weekly item for the next local day, found %', v_item_count;
+  END IF;
+
+  PERFORM set_config('test.system_worker_queue_id', v_queue_id::text, true);
+END;
+$create_system_worker_queue$;
+RESET ROLE;
+
+-- Add a second registered-to-this-operator-style guest item as the fixture
+-- owner. The guest queue trigger intentionally leaves manager-created guests
+-- unassigned; the test explicitly snapshots the operator so auto-start is safe.
+DO $prepare_system_worker_queue$
+DECLARE
+  v_queue_id uuid := current_setting('test.system_worker_queue_id')::uuid;
+  v_item_id uuid;
+  v_operator_id uuid := '10000000-0000-4000-8000-000000000002';
+  v_queue public.daily_queues%ROWTYPE;
+BEGIN
+  SELECT q.* INTO v_queue
+  FROM public.daily_queues q
+  WHERE q.id = v_queue_id
+  FOR UPDATE;
+
+  INSERT INTO public.queue_items (
+    daily_queue_id, organization_id, pump_id, source_type,
+    subscriber_id, subscriber_name_snapshot, branch_id, branch_name_snapshot,
+    planned_minutes, sort_order
+  )
+  SELECT
+    v_queue.id, v_queue.organization_id, v_queue.pump_id, 'emergency',
+    NULL, 'مستفيد طارئ لاختبار المؤقت', NULL, NULL,
+    1, COALESCE(max(qi.sort_order), -1) + 1
+  FROM public.queue_items qi
+  WHERE qi.daily_queue_id = v_queue.id
+  RETURNING id INTO v_item_id;
+
+  UPDATE public.queue_items
+  SET assigned_operator_id = v_operator_id
+  WHERE id = v_item_id;
+
+  SELECT qi.id INTO v_item_id
+  FROM public.queue_items qi
+  WHERE qi.daily_queue_id = v_queue.id
+    AND qi.status = 'queued'
+  ORDER BY qi.sort_order, qi.id
+  LIMIT 1;
+
+  UPDATE public.daily_queues
+  SET status = 'running',
+      started_at = clock_timestamp(),
+      auto_advance_queue_item_id = v_item_id,
+      auto_advance_at = clock_timestamp() - interval '1 second',
+      auto_advance_token = gen_random_uuid(),
+      auto_advance_cancelled_at = NULL,
+      queue_version = queue_version + 1,
+      updated_at = clock_timestamp()
+  WHERE id = v_queue.id;
+END;
+$prepare_system_worker_queue$;
+
+-- API roles must not execute the postgres-owned worker, even if they know its
+-- name or attempt to set the internal actor marker themselves.
+SET LOCAL ROLE authenticated;
+DO $reject_api_worker_execution$
+BEGIN
+  PERFORM set_config('water_management.pump_timer_system_actor', 'pump_timer_worker', true);
+  BEGIN
+    PERFORM water_management_private.process_pump_timer_system_jobs(10);
+    RAISE EXCEPTION 'Authenticated role unexpectedly executed the system timer worker';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+END;
+$reject_api_worker_execution$;
+RESET ROLE;
+
+-- Simulate a real cron session: no PostgREST JWT identity is present.
+SELECT set_config('request.jwt.claim.sub', '', true);
+SELECT set_config('request.jwt.claims', '', true);
+
+DO $system_worker_starts_first_item$
+DECLARE
+  v_result jsonb;
+  v_queue_id uuid := current_setting('test.system_worker_queue_id')::uuid;
+  v_operation_id uuid;
+  v_item_id uuid;
+  v_actor_id uuid;
+BEGIN
+  v_result := water_management_private.process_pump_timer_system_jobs(10);
+  IF (v_result->>'started')::integer <> 1 THEN
+    RAISE EXCEPTION 'System worker did not start exactly one due item: %', v_result;
+  END IF;
+
+  SELECT qi.id, qi.operation_id
+  INTO v_item_id, v_operation_id
+  FROM public.queue_items qi
+  WHERE qi.daily_queue_id = v_queue_id
+    AND qi.status = 'running';
+
+  IF v_operation_id IS NULL OR NOT EXISTS (
+    SELECT 1 FROM public.pump_operations op
+    WHERE op.id = v_operation_id
+      AND op.status = 'running'
+      AND op.operator_id = '10000000-0000-4000-8000-000000000002'
+      AND op.current_power_source_id IS NOT NULL
+  ) THEN
+    RAISE EXCEPTION 'System-started operation has incorrect state, operator ownership, or power source';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.pump_operation_events e
+    WHERE e.operation_id = v_operation_id
+      AND e.event_type = 'started'
+      AND e.actor_type = 'system'
+      AND e.actor_id IS NULL
+      AND e.actor_label = 'pump_timer_worker'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM public.pump_operation_power_segments s
+    WHERE s.operation_id = v_operation_id
+      AND s.actor_type = 'system'
+      AND s.actor_id IS NULL
+      AND s.actor_label = 'pump_timer_worker'
+      AND s.ended_at IS NULL
+  ) OR NOT EXISTS (
+    SELECT 1 FROM public.queue_item_events e
+    WHERE e.daily_queue_id = v_queue_id
+      AND e.queue_item_id = v_item_id
+      AND e.event_type = 'started'
+      AND e.actor_type = 'system'
+      AND e.actor_id IS NULL
+      AND e.actor_label = 'pump_timer_worker'
+  ) THEN
+    RAISE EXCEPTION 'System start did not write truthful system audit events';
+  END IF;
+
+  PERFORM set_config('test.system_worker_first_operation_id', v_operation_id::text, true);
+END;
+$system_worker_starts_first_item$;
+
+-- Move the stored start time past its target to test server-side expiry without
+-- sleeping through a production-length filling session.
+UPDATE public.pump_operations
+SET started_at = clock_timestamp() - make_interval(mins => planned_minutes) - interval '10 seconds'
+WHERE id = current_setting('test.system_worker_first_operation_id')::uuid;
+
+DO $system_worker_completes_and_schedules$
+DECLARE
+  v_result jsonb;
+  v_queue_id uuid := current_setting('test.system_worker_queue_id')::uuid;
+  v_operation_id uuid := current_setting('test.system_worker_first_operation_id')::uuid;
+  v_next_item_id uuid;
+BEGIN
+  v_result := water_management_private.process_pump_timer_system_jobs(10);
+  IF (v_result->>'completed')::integer <> 1 THEN
+    RAISE EXCEPTION 'System worker did not complete exactly one expired operation: %', v_result;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.pump_operations op
+    WHERE op.id = v_operation_id
+      AND op.status = 'completed'
+      AND op.ended_at IS NOT NULL
+      AND op.actual_seconds IS NOT NULL
+  ) OR NOT EXISTS (
+    SELECT 1 FROM public.pump_operation_power_segments s
+    WHERE s.operation_id = v_operation_id
+      AND s.ended_at IS NOT NULL
+  ) OR NOT EXISTS (
+    SELECT 1 FROM public.pump_operation_events e
+    WHERE e.operation_id = v_operation_id
+      AND e.event_type = 'completed'
+      AND e.actor_type = 'system'
+      AND e.actor_id IS NULL
+      AND e.actor_label = 'pump_timer_worker'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM public.weekly_entitlement_events e
+    JOIN public.queue_items qi
+      ON qi.weekly_entitlement_allocation_id = e.allocation_id
+    WHERE qi.operation_id = v_operation_id
+      AND e.event_type = 'minutes_consumed'
+      AND e.actor_type = 'system'
+      AND e.actor_id IS NULL
+      AND e.actor_label = 'pump_timer_worker'
+  ) THEN
+    RAISE EXCEPTION 'System completion failed to close operation/power segment or consume weekly minutes with system audit';
+  END IF;
+
+  SELECT auto_advance_queue_item_id INTO v_next_item_id
+  FROM public.daily_queues
+  WHERE id = v_queue_id
+    AND auto_advance_at > clock_timestamp()
+    AND auto_advance_at <= clock_timestamp() + interval '3 seconds'
+    AND auto_advance_token IS NOT NULL;
+
+  IF v_next_item_id IS NULL OR NOT EXISTS (
+    SELECT 1 FROM public.queue_item_events e
+    WHERE e.daily_queue_id = v_queue_id
+      AND e.event_type = 'auto_advance_scheduled'
+      AND e.actor_type = 'system'
+      AND e.actor_id IS NULL
+      AND e.actor_label = 'pump_timer_worker'
+  ) THEN
+    RAISE EXCEPTION 'System completion did not persist the three-second queue handover token';
+  END IF;
+
+  PERFORM set_config('test.system_worker_second_item_id', v_next_item_id::text, true);
+END;
+$system_worker_completes_and_schedules$;
+
+UPDATE public.daily_queues
+SET auto_advance_at = clock_timestamp() - interval '1 second'
+WHERE id = current_setting('test.system_worker_queue_id')::uuid;
+
+DO $system_worker_consumes_handover$
+DECLARE
+  v_result jsonb;
+  v_queue_id uuid := current_setting('test.system_worker_queue_id')::uuid;
+  v_item_id uuid := current_setting('test.system_worker_second_item_id')::uuid;
+BEGIN
+  v_result := water_management_private.process_pump_timer_system_jobs(10);
+  IF (v_result->>'started')::integer <> 1 OR NOT EXISTS (
+    SELECT 1 FROM public.queue_items qi
+    WHERE qi.id = v_item_id
+      AND qi.daily_queue_id = v_queue_id
+      AND qi.status = 'running'
+      AND qi.operation_id IS NOT NULL
+  ) THEN
+    RAISE EXCEPTION 'System worker did not consume the due one-use auto-advance token: %', v_result;
+  END IF;
+
+  PERFORM set_config(
+    'test.system_worker_second_operation_id',
+    (SELECT qi.operation_id::text FROM public.queue_items qi WHERE qi.id = v_item_id),
+    true
+  );
+END;
+$system_worker_consumes_handover$;
+
+UPDATE public.pump_operations
+SET started_at = clock_timestamp() - make_interval(mins => planned_minutes) - interval '10 seconds'
+WHERE id = current_setting('test.system_worker_second_operation_id')::uuid;
+
+DO $system_worker_closes_queue$
+DECLARE
+  v_result jsonb;
+  v_queue_id uuid := current_setting('test.system_worker_queue_id')::uuid;
+  v_operation_id uuid := current_setting('test.system_worker_second_operation_id')::uuid;
+BEGIN
+  v_result := water_management_private.process_pump_timer_system_jobs(10);
+  IF (v_result->>'completed')::integer <> 1 OR NOT EXISTS (
+    SELECT 1 FROM public.daily_queues q
+    WHERE q.id = v_queue_id
+      AND q.status = 'closed'
+      AND q.closed_at IS NOT NULL
+      AND q.auto_advance_token IS NULL
+      AND q.auto_advance_at IS NULL
+  ) THEN
+    RAISE EXCEPTION 'System worker failed to complete the final item and close the queue: %', v_result;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.queue_item_events e
+    WHERE e.daily_queue_id = v_queue_id
+      AND e.event_type = 'queue_closed'
+      AND e.actor_type = 'system'
+      AND e.actor_id IS NULL
+      AND e.actor_label = 'pump_timer_worker'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM public.pump_operation_events e
+    WHERE e.operation_id = v_operation_id
+      AND e.event_type = 'completed'
+      AND e.actor_type = 'system'
+      AND e.actor_id IS NULL
+      AND e.actor_label = 'pump_timer_worker'
+  ) THEN
+    RAISE EXCEPTION 'Final system completion did not append system audit events';
+  END IF;
+END;
+$system_worker_closes_queue$;
