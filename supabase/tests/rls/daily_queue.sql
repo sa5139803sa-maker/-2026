@@ -1,11 +1,20 @@
 -- Persistent daily queue integration coverage. This file is included by
 -- tenant_isolation.sql inside the same rollback-only PostgreSQL transaction.
 
+-- Use Tuesday of the current ISO week for deterministic weekly-cycle tests.
+-- This keeps +1 and +3 day fixtures inside the same Monday-Sunday cycle.
+SELECT set_config(
+  'test.daily_queue_work_date',
+  (date_trunc('week', clock_timestamp() AT TIME ZONE 'Asia/Hebron')::date + 1)::text,
+  true
+);
+
+
 DO $activate_queue_test_schedule$
 DECLARE
-  v_today date := (clock_timestamp() AT TIME ZONE 'Asia/Hebron')::date;
-  v_weekday smallint := extract(isodow FROM (clock_timestamp() AT TIME ZONE 'Asia/Hebron')::date)::smallint;
-  v_source_weekday smallint := (extract(isodow FROM (clock_timestamp() AT TIME ZONE 'Asia/Hebron')::date)::integer % 7 + 1)::smallint;
+  v_today date := current_setting('test.daily_queue_work_date')::date;
+  v_weekday smallint := extract(isodow FROM current_setting('test.daily_queue_work_date')::date)::smallint;
+  v_source_weekday smallint := (extract(isodow FROM current_setting('test.daily_queue_work_date')::date)::integer % 7 + 1)::smallint;
 BEGIN
   -- Split the same 45-minute weekly quota across today and another day so
   -- transfer/partial-consumption behavior is exercised without altering quota.
@@ -42,11 +51,11 @@ DECLARE
 BEGIN
   v_queue_id := public.generate_daily_queue(
     '20000000-0000-4000-8000-000000000001',
-    (clock_timestamp() AT TIME ZONE 'Asia/Hebron')::date
+    current_setting('test.daily_queue_work_date')::date
   );
   v_duplicate_queue_id := public.generate_daily_queue(
     '20000000-0000-4000-8000-000000000001',
-    (clock_timestamp() AT TIME ZONE 'Asia/Hebron')::date
+    current_setting('test.daily_queue_work_date')::date
   );
 
   IF v_queue_id IS DISTINCT FROM v_duplicate_queue_id THEN
@@ -154,7 +163,7 @@ SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002
 DO $weekly_entitlement_transfer$
 DECLARE
   v_queue_id uuid := current_setting('test.daily_queue_id')::uuid;
-  v_today date := (clock_timestamp() AT TIME ZONE 'Asia/Hebron')::date;
+  v_today date := current_setting('test.daily_queue_work_date')::date;
   v_source_date date;
   v_source_allocation_id uuid;
   v_target_allocation_id uuid;
@@ -232,7 +241,7 @@ SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002
 DO $weekly_entitlement_future_day_transfer$
 DECLARE
   v_queue_id uuid := current_setting('test.daily_queue_id')::uuid;
-  v_today date := (clock_timestamp() AT TIME ZONE 'Asia/Hebron')::date;
+  v_today date := current_setting('test.daily_queue_work_date')::date;
   v_future_date date := v_today + 3;
   v_cycle_start date;
   v_cycle_id uuid;
@@ -904,7 +913,7 @@ RESET ROLE;
 -- rather than becoming part of the next week's transferable balance.
 DO $weekly_entitlement_expiry$
 DECLARE
-  v_today date := (clock_timestamp() AT TIME ZONE 'Asia/Hebron')::date;
+  v_today date := current_setting('test.daily_queue_work_date')::date;
   v_cycle_start date;
   v_old_cycle_start date;
   v_old_cycle_id uuid;
@@ -975,7 +984,7 @@ BEGIN
   BEGIN
     PERFORM public.transfer_weekly_entitlement_minutes(
       current_setting('test.expired_allocation_id')::uuid,
-      (clock_timestamp() AT TIME ZONE 'Asia/Hebron')::date,
+      current_setting('test.daily_queue_work_date')::date,
       1,
       'محاولة نقل رصيد من دورة أسبوعية منتهية'
     );
