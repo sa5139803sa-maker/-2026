@@ -2752,7 +2752,13 @@ RESET ROLE;
 
 
 \ir daily_queue.sql
+
+-- Exception tests use the shared organization fixture but must not leave
+-- their future queues, allocations, report drafts, or audit entries behind.
+SAVEPOINT schedule_exception_integration;
 \ir schedule_exceptions.sql
+ROLLBACK TO SAVEPOINT schedule_exception_integration;
+RELEASE SAVEPOINT schedule_exception_integration;
 
 -- Collectors retain their prior pump-level schedule/subscriber visibility, but
 -- they must not inherit the operator/supervisor-only weekly entitlement ledger.
