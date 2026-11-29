@@ -754,7 +754,7 @@ BEGIN
     FOR UPDATE;
   END IF;
 
-  SELECT op.status INTO v_previous_status
+  SELECT op.status::text INTO v_previous_status
   FROM public.pump_operations op
   WHERE op.id = p_operation_id
     AND op.organization_id = v_organization_id
