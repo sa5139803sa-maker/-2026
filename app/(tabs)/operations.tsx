@@ -939,6 +939,28 @@ function OperationsScreenContent() {
         message: requestError instanceof Error ? requestError.message : String(requestError),
       };
     }
+    // The database timer worker may complete the operation just before
+    // this foreground RPC reaches PostgreSQL. A P0002 is successful only
+    // when a fresh read confirms this exact operation is already completed.
+    if (
+      action === "complete_pump_operation"
+      && actionError?.code === "P0002"
+      && organizationId
+      && selectedPumpId
+    ) {
+      const persistedResult = await pumpOperationsRepository.listPumpOperations(
+        organizationId,
+        selectedPumpId,
+        localOperationDate(),
+      );
+      const persistedOperation = (persistedResult.data ?? []).find(
+        (operation) => operation.id === activeOperation.id,
+      );
+      if (!persistedResult.error && persistedOperation?.status === "completed") {
+        actionError = null;
+      }
+    }
+
     if (actionError) {
       console.error("pump operation state change failed", action, actionError);
       setError(friendlyError(actionError));
@@ -986,7 +1008,15 @@ function OperationsScreenContent() {
       await loadPumpData();
     }
     setBusy(false);
-  }, [activeOperation, busy, loadPumpData, pauseReason, resumePowerSourceId]);
+  }, [
+    activeOperation,
+    busy,
+    loadPumpData,
+    organizationId,
+    pauseReason,
+    resumePowerSourceId,
+    selectedPumpId,
+  ]);
 
   const reloadSurveySeed = async (date: string, requestedOperatorId?: string) => {
     if (!organizationId || !selectedPumpId) return;
