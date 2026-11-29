@@ -374,6 +374,10 @@ BEGIN
 END;
 $system_worker_consumes_handover$;
 
+UPDATE public.pump_operations
+SET started_at = clock_timestamp() - make_interval(mins => planned_minutes) - interval '1 second'
+WHERE id = current_setting('test.system_worker_second_operation_id')::uuid;
+
 -- First, the second operation is expired and schedules the next token.
 -- Then force only that newly scheduled three-second deadline to be due so the
 -- next worker pass exercises the unassigned-operator safety check.
