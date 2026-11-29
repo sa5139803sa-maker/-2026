@@ -12,6 +12,7 @@ import {
 import { router } from "expo-router";
 import { ArrowRight, CalendarDays, CheckCircle2, Plus, Save, ShieldCheck, Trash2 } from "lucide-react-native";
 import { RoleGate } from "@/components/ui";
+import { ScheduleExceptionsPanel } from "@/components/management/schedule-exceptions-panel";
 import { colors, radius, spacing, typography } from "@/constants/theme";
 import { useAuth } from "@/lib/auth";
 import {
@@ -696,6 +697,16 @@ function WeeklyScheduleScreenContent() {
               </View>
             ))}
           </View>
+
+          {selectedVersion?.status === "active" && organizationId && selectedPumpId ? (
+            <ScheduleExceptionsPanel
+              organizationId={organizationId}
+              pumpId={selectedPumpId}
+              scheduleId={selectedVersion.id}
+              weekStartsOn={selectedVersion.week_starts_on}
+              subscribers={subscribers}
+            />
+          ) : null}
 
           <View style={styles.actions}>
             {selectedIsDraft ? (
