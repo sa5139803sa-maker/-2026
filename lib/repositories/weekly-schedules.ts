@@ -50,6 +50,27 @@ export type WeeklyScheduleSubscriber = {
   default_weekday: number | null;
 };
 
+export type WeeklyScheduleDayEntry = {
+  id: string;
+  subscriber_id: string;
+  weekday: number;
+  sort_order: number;
+  planned_minutes: number;
+  subscribers: {
+    id: string;
+    full_name: string;
+    subscriber_number: number;
+    branch_id: string | null;
+  };
+};
+
+export type WeeklyScheduleDayAllocation = {
+  source_schedule_entry_id: string | null;
+  allocated_minutes: number;
+  consumed_minutes: number;
+  available_minutes: number;
+};
+
 export type WeeklyScheduleVersion = {
   id: string;
   pump_id: string;
@@ -142,6 +163,25 @@ export const weeklySchedulesRepository = {
       allocations: allocationsBySubscriber.get(member.subscriber_id) ?? [],
     }));
     return { data: members, error: null };
+  },
+
+  listEntriesForDay(organizationId: string, scheduleId: string, weekday: number) {
+    return supabase
+      .from("schedule_entries")
+      .select("id,subscriber_id,weekday,sort_order,planned_minutes,subscribers(id,full_name,subscriber_number,branch_id)")
+      .eq("organization_id", organizationId)
+      .eq("weekly_schedule_id", scheduleId)
+      .eq("weekday", weekday)
+      .order("sort_order", { ascending: true });
+  },
+
+  listAllocationsForDay(organizationId: string, pumpId: string, date: string) {
+    return supabase
+      .from("weekly_entitlement_allocations")
+      .select("source_schedule_entry_id,allocated_minutes,consumed_minutes,available_minutes")
+      .eq("organization_id", organizationId)
+      .eq("pump_id", pumpId)
+      .eq("allocation_date", date);
   },
 
   listExceptions(organizationId: string, pumpId: string, scheduleId: string) {
