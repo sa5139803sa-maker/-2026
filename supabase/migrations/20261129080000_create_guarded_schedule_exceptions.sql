@@ -915,6 +915,11 @@ BEGIN
 
   IF FOUND THEN
     NEW.scheduled_minutes := v_adjusted_minutes;
+    IF COALESCE(NEW.manual_minutes, 0) >
+       GREATEST(0, NEW.scheduled_minutes - COALESCE(NEW.app_recorded_minutes, 0)) THEN
+      RAISE EXCEPTION 'Manual weekly report minutes exceed the adjusted daily duration'
+        USING ERRCODE = '22023';
+    END IF;
   END IF;
 
   RETURN NEW;
