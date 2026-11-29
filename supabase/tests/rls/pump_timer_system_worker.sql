@@ -132,6 +132,53 @@ BEGIN
 END;
 $prepare_system_worker_queue$;
 
+-- Seed a genuine, completed guest operation with an active power-source
+-- selection. Automatic start must reuse a proven source; it must never guess.
+SET LOCAL ROLE authenticated;
+SELECT set_config(
+  'request.jwt.claim.sub',
+  current_setting('test.system_worker_operator_id'),
+  true
+);
+DO $seed_previous_completed_power_source$
+DECLARE
+  v_source_id uuid;
+  v_operation public.pump_operations%ROWTYPE;
+BEGIN
+  SELECT ps.id INTO v_source_id
+  FROM public.pump_power_sources ps
+  WHERE ps.organization_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    AND ps.pump_id = '20000000-0000-4000-8000-000000000001'
+    AND ps.name = 'طاقة شمسية – مزود 1'
+    AND ps.is_active;
+
+  IF v_source_id IS NULL THEN
+    RAISE EXCEPTION 'Worker fixture requires an active default power source';
+  END IF;
+
+  v_operation := public.start_pump_operation(
+    '20000000-0000-4000-8000-000000000001',
+    NULL,
+    'تشغيل تمهيدي لتثبيت مصدر الكهرباء',
+    1,
+    v_source_id
+  );
+  v_operation := public.complete_pump_operation(v_operation.id);
+
+  IF v_operation.status <> 'completed'
+     OR v_operation.last_power_source_id IS DISTINCT FROM v_source_id
+     OR v_operation.current_power_source_id IS NOT NULL THEN
+    RAISE EXCEPTION 'Completed seed operation did not preserve its last active power source';
+  END IF;
+
+  PERFORM set_config('test.system_worker_seed_operation_id', v_operation.id::text, true);
+  PERFORM set_config('test.system_worker_power_source_id', v_source_id::text, true);
+END;
+$seed_previous_completed_power_source$;
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+SELECT set_config('request.jwt.claims', '', true);
+
 -- API roles must not execute the postgres-owned worker, even if they know its
 -- name or attempt to set the internal actor marker themselves.
 SET LOCAL ROLE authenticated;
