@@ -332,18 +332,24 @@ BEGIN
 END;
 $system_worker_consumes_handover$;
 
--- A manager-created guest has no responsible operator snapshot. The
--- worker must cancel automatic handover rather than invent an executor.
-UPDATE public.daily_queues
-SET auto_advance_at = clock_timestamp() - interval '1 second'
-WHERE id = current_setting('test.system_worker_queue_id')::uuid;
-
+-- First, the second operation is expired and schedules the next token.
+-- Then force only that newly scheduled three-second deadline to be due so the
+-- next worker pass exercises the unassigned-operator safety check.
 DO $system_worker_blocks_unassigned_item$
 DECLARE
   v_result jsonb;
   v_queue_id uuid := current_setting('test.system_worker_queue_id')::uuid;
   v_item_id uuid := current_setting('test.system_worker_unassigned_item_id')::uuid;
 BEGIN
+  v_result := water_management_private.process_pump_timer_system_jobs(10);
+  IF (v_result->>'completed')::integer <> 1 THEN
+    RAISE EXCEPTION 'Worker did not complete the second expired operation before checking the next item: %', v_result;
+  END IF;
+
+  UPDATE public.daily_queues
+  SET auto_advance_at = clock_timestamp() - interval '1 second'
+  WHERE id = v_queue_id;
+
   v_result := water_management_private.process_pump_timer_system_jobs(10);
   IF (v_result->>'blocked')::integer <> 1
      OR (v_result->>'started')::integer <> 0
