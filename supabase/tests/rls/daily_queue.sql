@@ -244,7 +244,8 @@ BEGIN
   SELECT weekly_cycle_start INTO v_cycle_start
   FROM public.daily_queues WHERE id = v_queue_id;
   IF v_future_date > v_cycle_start + 6 THEN
-    RAISE EXCEPTION 'Test future target is outside the current weekly cycle';
+    RAISE NOTICE 'Skipping the current-cycle future-day transfer case: no future day remains in this weekly cycle.';
+    RETURN;
   END IF;
 
   SELECT a.id, a.weekly_entitlement_cycle_id INTO v_source_id, v_cycle_id
