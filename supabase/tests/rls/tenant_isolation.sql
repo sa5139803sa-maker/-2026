@@ -4047,6 +4047,10 @@ BEGIN
 END;
 $branch_delete_behavior$;
 
+-- Exercise the system timer while tenant A and its pump still exist. The
+-- included fixture removes its queue/operation rows before the pump teardown.
+\ir pump_timer_system_worker.sql
+
 -- Deleting a pump clears branch_id before the existing pump FK clears pump_id.
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
@@ -4199,7 +4203,6 @@ BEGIN
 END;
 $tenant_fk_indexes$;
 
-\ir pump_timer_system_worker.sql
 
 SET CONSTRAINTS ALL IMMEDIATE;
 \if :{?PERSIST_CONCURRENCY_FIXTURES}
