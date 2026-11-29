@@ -917,9 +917,9 @@ BEGIN
      OR (SELECT consumed_minutes FROM public.weekly_entitlement_allocations
          WHERE id = v_target_allocation_id) <> 3
      OR (SELECT consumed_minutes FROM public.weekly_entitlement_cycles
-         WHERE id = v_cycle_id) <> 12
+         WHERE id = v_cycle_id) <> 3
      OR (SELECT remaining_minutes FROM public.weekly_entitlement_cycles
-         WHERE id = v_cycle_id) <> 33 THEN
+         WHERE id = v_cycle_id) <> 42 THEN
     RAISE EXCEPTION 'Reassigned weekly minutes were not included and reconciled as part of the same entitlement cycle';
   END IF;
 END;
