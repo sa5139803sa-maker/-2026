@@ -705,6 +705,205 @@ COMMENT ON FUNCTION water_management_private.process_pump_timer_system_jobs(inte
   'Postgres-owned cron worker. Completes due running pump sessions and consumes due daily-queue auto-advance tokens with system-attributed audit events; API roles cannot execute it.';
 
 
+-- Keep foreground completion on the same persisted timer boundary as the
+-- background worker. A request that reaches PostgreSQL after the timer expiry
+-- must not restart the three-second transition countdown from network arrival.
+-- Manual early completion (or completion while paused) still gets a fresh
+-- three-second transition window from the actual completion instant.
+CREATE OR REPLACE FUNCTION water_management_private.complete_pump_operation_internal(
+  p_operation_id uuid
+)
+RETURNS public.pump_operations
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $complete_pump_operation_aligned_handover$
+DECLARE
+  v_user_id uuid := auth.uid();
+  v_organization_id uuid := water_management_private.current_user_organization_id();
+  v_role public.app_role := water_management_private.current_user_role();
+  v_now timestamptz;
+  v_previous_status text;
+  v_scheduled_end_at timestamptz;
+  v_auto_advance_at timestamptz;
+  v_operation public.pump_operations%ROWTYPE;
+  v_queue public.daily_queues%ROWTYPE;
+  v_queue_id uuid;
+  v_completed_queue_item_id uuid;
+  v_next_queue_item_id uuid;
+  v_next_token uuid;
+BEGIN
+  IF v_user_id IS NULL OR v_organization_id IS NULL
+     OR v_role NOT IN ('manager'::public.app_role, 'operator'::public.app_role) THEN
+    RAISE EXCEPTION 'Not authorized to control pump operations' USING ERRCODE = '42501';
+  END IF;
+
+  -- Preserve the established queue -> operation lock order used by the
+  -- timer worker and serialize foreground completion against queue actions.
+  SELECT qi.daily_queue_id, qi.id
+  INTO v_queue_id, v_completed_queue_item_id
+  FROM public.queue_items qi
+  WHERE qi.operation_id = p_operation_id
+    AND qi.organization_id = v_organization_id;
+
+  IF v_queue_id IS NOT NULL THEN
+    SELECT q.* INTO v_queue
+    FROM public.daily_queues q
+    WHERE q.id = v_queue_id
+      AND q.organization_id = v_organization_id
+    FOR UPDATE;
+  END IF;
+
+  SELECT op.status INTO v_previous_status
+  FROM public.pump_operations op
+  WHERE op.id = p_operation_id
+    AND op.organization_id = v_organization_id
+    AND op.status IN ('running', 'paused')
+    AND (v_role = 'manager' OR (
+      op.operator_id = v_user_id AND EXISTS (
+        SELECT 1 FROM public.pump_assignments pa
+        WHERE pa.organization_id = v_organization_id
+          AND pa.pump_id = op.pump_id
+          AND pa.user_id = v_user_id
+          AND pa.assignment_role = 'operator'::public.app_role
+      )
+    ))
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Operation is already completed or is not accessible' USING ERRCODE = 'P0002';
+  END IF;
+
+  -- Capture time only after the relevant rows are locked. This keeps ended_at,
+  -- actual_seconds, and the transition deadline consistent under lock waits.
+  v_now := clock_timestamp();
+
+  UPDATE public.pump_operations op
+  SET status = 'completed',
+      ended_at = v_now,
+      actual_seconds = GREATEST(
+        0,
+        floor(extract(epoch FROM (v_now - op.started_at)))::integer
+        - op.paused_seconds
+        - CASE WHEN op.paused_at IS NULL THEN 0
+               ELSE GREATEST(0, floor(extract(epoch FROM (v_now - op.paused_at)))::integer)
+          END
+      ),
+      paused_at = NULL,
+      pause_reason = NULL,
+      current_power_source_id = NULL,
+      paused_seconds = op.paused_seconds
+        + CASE WHEN op.paused_at IS NULL THEN 0
+               ELSE GREATEST(0, floor(extract(epoch FROM (v_now - op.paused_at)))::integer)
+          END
+  WHERE op.id = p_operation_id
+    AND op.organization_id = v_organization_id
+    AND op.status IN ('running', 'paused')
+  RETURNING op.* INTO v_operation;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Operation is already completed or is not accessible' USING ERRCODE = 'P0002';
+  END IF;
+
+  v_scheduled_end_at := v_operation.started_at
+    + interval '1 minute' * v_operation.planned_minutes
+    + interval '1 second' * v_operation.paused_seconds;
+
+  IF v_previous_status = 'running' AND v_scheduled_end_at <= v_now THEN
+    v_auto_advance_at := GREATEST(
+      v_now,
+      v_scheduled_end_at + interval '3 seconds'
+    );
+  ELSE
+    v_auto_advance_at := v_now + interval '3 seconds';
+  END IF;
+
+  UPDATE public.pump_operation_power_segments
+  SET ended_at = v_now
+  WHERE operation_id = v_operation.id
+    AND ended_at IS NULL;
+
+  IF v_queue_id IS NOT NULL AND v_completed_queue_item_id IS NOT NULL THEN
+    UPDATE public.queue_items
+    SET status = 'completed',
+        completed_at = v_now
+    WHERE id = v_completed_queue_item_id
+      AND daily_queue_id = v_queue_id
+      AND status = 'running';
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Completed operation is linked to a queue item that is not running'
+        USING ERRCODE = '23514';
+    END IF;
+
+    PERFORM water_management_private.append_queue_item_event(
+      v_queue_id, v_completed_queue_item_id, v_operation.organization_id, v_operation.pump_id,
+      'completed', v_user_id, NULL,
+      jsonb_build_object(
+        'operation_id', v_operation.id,
+        'actual_seconds', v_operation.actual_seconds,
+        'completed_at', v_now
+      )
+    );
+
+    SELECT qi.id INTO v_next_queue_item_id
+    FROM public.queue_items qi
+    WHERE qi.daily_queue_id = v_queue_id
+      AND qi.status = 'queued'
+    ORDER BY qi.sort_order, qi.id
+    LIMIT 1
+    FOR UPDATE;
+
+    IF v_next_queue_item_id IS NOT NULL THEN
+      v_next_token := gen_random_uuid();
+      UPDATE public.daily_queues
+      SET auto_advance_queue_item_id = v_next_queue_item_id,
+          auto_advance_at = v_auto_advance_at,
+          auto_advance_token = v_next_token,
+          auto_advance_cancelled_at = NULL,
+          queue_version = queue_version + 1,
+          updated_at = v_now
+      WHERE id = v_queue_id;
+
+      PERFORM water_management_private.append_queue_item_event(
+        v_queue_id, v_next_queue_item_id, v_operation.organization_id, v_operation.pump_id,
+        'auto_advance_scheduled', v_user_id, NULL,
+        jsonb_build_object(
+          'auto_advance_at', v_auto_advance_at,
+          'auto_advance_token', v_next_token,
+          'completed_operation_id', v_operation.id
+        )
+      );
+    ELSE
+      UPDATE public.daily_queues
+      SET status = 'closed',
+          closed_at = v_now,
+          auto_advance_queue_item_id = NULL,
+          auto_advance_at = NULL,
+          auto_advance_token = NULL,
+          auto_advance_cancelled_at = NULL,
+          queue_version = queue_version + 1,
+          updated_at = v_now
+      WHERE id = v_queue_id;
+
+      PERFORM water_management_private.append_queue_item_event(
+        v_queue_id, NULL, v_operation.organization_id, v_operation.pump_id,
+        'queue_closed', v_user_id, NULL,
+        jsonb_build_object('closed_at', v_now, 'completed_operation_id', v_operation.id)
+      );
+    END IF;
+  END IF;
+
+  RETURN v_operation;
+END;
+$complete_pump_operation_aligned_handover$;
+ALTER FUNCTION water_management_private.complete_pump_operation_internal(uuid)
+  OWNER TO postgres;
+REVOKE ALL ON FUNCTION water_management_private.complete_pump_operation_internal(uuid)
+  FROM PUBLIC, anon, service_role;
+GRANT EXECUTE ON FUNCTION water_management_private.complete_pump_operation_internal(uuid)
+  TO authenticated;
+
 -- Operators may read the system-generated lifecycle events for their own
 -- assigned queue items. Queue-wide events without an item remain manager /
 -- supervisor scoped, preserving the existing redaction boundary.
