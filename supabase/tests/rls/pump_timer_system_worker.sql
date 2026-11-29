@@ -531,3 +531,38 @@ BEGIN
   END IF;
 END;
 $system_worker_closes_queue$;
+
+-- The responsible operator must be able to read system-generated audit
+-- events for their own queue item and operation, without receiving a user actor
+-- identity for the trusted worker.
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002', true);
+DO $system_worker_audit_visible_to_responsible_operator$
+DECLARE
+  v_queue_id uuid := current_setting('test.system_worker_queue_id')::uuid;
+  v_item_id uuid := current_setting('test.system_worker_unassigned_item_id')::uuid;
+  v_operation_id uuid := current_setting('test.system_worker_final_operation_id')::uuid;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.queue_item_events e
+    WHERE e.daily_queue_id = v_queue_id
+      AND e.queue_item_id = v_item_id
+      AND e.event_type = 'started'
+      AND e.actor_type = 'system'
+      AND e.actor_id IS NULL
+      AND e.actor_label = 'pump_timer_worker'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM public.pump_operation_events e
+    WHERE e.operation_id = v_operation_id
+      AND e.event_type = 'completed'
+      AND e.actor_type = 'system'
+      AND e.actor_id IS NULL
+      AND e.actor_label = 'pump_timer_worker'
+  ) THEN
+    RAISE EXCEPTION 'Responsible operator cannot read the trusted system audit trail for their assigned item';
+  END IF;
+END;
+$system_worker_audit_visible_to_responsible_operator$;
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+SELECT set_config('request.jwt.claims', '', true);
