@@ -42,11 +42,11 @@ ALTER TABLE public.pump_operation_power_segments
 
 -- The worker runs frequently; keep due-session, due-token, and previous-source
 -- lookups index-backed instead of scanning tenant-wide operational history.
+-- timestamptz + interval is not immutable across timezone/DST rules,
+-- so index the stable running-session start order and evaluate the exact
+-- elapsed deadline in the bounded worker query.
 CREATE INDEX pump_operations_running_timer_due_idx
-  ON public.pump_operations (
-    (started_at + interval '1 minute' * planned_minutes + interval '1 second' * paused_seconds),
-    id
-  )
+  ON public.pump_operations (started_at, id)
   WHERE status = 'running';
 
 CREATE INDEX daily_queues_auto_advance_due_idx
