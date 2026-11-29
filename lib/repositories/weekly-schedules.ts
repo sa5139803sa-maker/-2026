@@ -61,7 +61,12 @@ export type WeeklyScheduleDayEntry = {
     full_name: string;
     subscriber_number: number;
     branch_id: string | null;
-  };
+  } | {
+    id: string;
+    full_name: string;
+    subscriber_number: number;
+    branch_id: string | null;
+  }[];
 };
 
 export type WeeklyScheduleDayAllocation = {
