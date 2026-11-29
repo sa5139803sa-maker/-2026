@@ -46,6 +46,6 @@ test("queue materialization applies adjustments after entitlement attachment and
   assert.match(migration, /CREATE TRIGGER z_materialize_additional_schedule_exceptions/);
   assert.match(migration, /exception_kind = 'adjust'/);
   assert.match(migration, /exception_kind = 'add'/);
-  assert.match(migration, /4000000 \\+ row_number\(\)/);
+  assert.match(migration, /4000000 \+ row_number\(\)/);
   assert.match(migration, /A daily queue already exists for an affected date/);
 });
