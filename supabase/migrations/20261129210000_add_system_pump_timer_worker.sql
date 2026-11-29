@@ -40,6 +40,26 @@ ALTER TABLE public.pump_operation_power_segments
     OR (actor_type = 'system' AND actor_id IS NULL AND actor_label = 'pump_timer_worker')
   );
 
+-- The worker runs frequently; keep due-session, due-token, and previous-source
+-- lookups index-backed instead of scanning tenant-wide operational history.
+CREATE INDEX pump_operations_running_timer_due_idx
+  ON public.pump_operations (
+    (started_at + planned_minutes * interval '1 minute' + paused_seconds * interval '1 second'),
+    id
+  )
+  WHERE status = 'running';
+
+CREATE INDEX daily_queues_auto_advance_due_idx
+  ON public.daily_queues (auto_advance_at, id)
+  WHERE status = 'running'
+    AND auto_advance_token IS NOT NULL
+    AND auto_advance_cancelled_at IS NULL;
+
+CREATE INDEX pump_operations_latest_completed_power_source_idx
+  ON public.pump_operations (organization_id, pump_id, ended_at DESC, started_at DESC)
+  WHERE status = 'completed'
+    AND last_power_source_id IS NOT NULL;
+
 -- The trigger uses the authenticated user for normal actions. A system actor is
 -- accepted only for a postgres database session with the private worker marker.
 CREATE OR REPLACE FUNCTION water_management_private.capture_pump_operation_event()
@@ -285,11 +305,9 @@ BEGIN
     LEFT JOIN public.queue_items qi
       ON qi.operation_id = op.id
     WHERE op.status = 'running'
-      AND op.started_at
-        + make_interval(mins => op.planned_minutes)
-        + make_interval(secs => op.paused_seconds)
+      AND op.started_at + op.planned_minutes * interval '1 minute' + op.paused_seconds * interval '1 second'
         <= clock_timestamp()
-    ORDER BY op.started_at, op.id
+    ORDER BY (op.started_at + op.planned_minutes * interval '1 minute' + op.paused_seconds * interval '1 second'), op.id
     LIMIT p_limit
   LOOP
     v_queue.id := NULL;
@@ -309,9 +327,7 @@ BEGIN
       FOR UPDATE SKIP LOCKED;
     IF NOT FOUND
        OR v_operation.status <> 'running'
-       OR v_operation.started_at
-         + make_interval(mins => v_operation.planned_minutes)
-         + make_interval(secs => v_operation.paused_seconds)
+       OR v_operation.started_at + v_operation.planned_minutes * interval '1 minute' + v_operation.paused_seconds * interval '1 second'
          > clock_timestamp() THEN
       CONTINUE;
     END IF;
@@ -356,8 +372,8 @@ BEGIN
       WHERE id = v_item.id;
 
       -- This update also consumes weekly entitlement minutes exactly once;
-        -- its trigger appends a system-attributed ledger entry in this context.
-        PERFORM water_management_private.append_queue_item_event(
+      -- its trigger appends a system-attributed ledger entry in this context.
+      PERFORM water_management_private.append_queue_item_event(
           v_candidate.daily_queue_id, v_item.id, v_operation.organization_id,
           v_operation.pump_id, 'completed', NULL, NULL,
           jsonb_build_object(
