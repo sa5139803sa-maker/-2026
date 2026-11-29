@@ -13,6 +13,7 @@ import {
 } from "react-native";
 import { CheckCircle2, Clock3, Droplets, Pause, Play, Plus, RefreshCw, Waves } from "lucide-react-native";
 import { loadAlertSettings, type AlertSettings } from "@/lib/alerts/settings";
+import { COMPLETION_RETRY_DELAY_MS, isCompletionRetryDue } from "@/lib/alerts/completion-retry";
 import {
   pausePersistentPumpTimerNotification,
   resumePersistentPumpTimerNotification,
@@ -934,7 +935,7 @@ function OperationsScreenContent() {
         completionRetryTimer.current = setTimeout(() => {
           completionRetryTimer.current = null;
           setCompletionRetryTick((tick) => tick + 1);
-        }, 15_000);
+        }, COMPLETION_RETRY_DELAY_MS);
       }
     } else {
       if (action === "complete_pump_operation" && completionRetryTimer.current) {
@@ -1290,10 +1291,10 @@ function OperationsScreenContent() {
     // Retry transient completion failures while the app is active. A failed RPC
     // must not permanently suppress completion for this operation.
     const previousAttempt = autoCompletionLastAttempt.current;
-    if (
-      previousAttempt?.operationId === activeOperation.id &&
-      Date.now() - previousAttempt.at < 15_000
-    ) return;
+    const previousAttemptAt = previousAttempt?.operationId === activeOperation.id
+      ? previousAttempt.at
+      : null;
+    if (!isCompletionRetryDue(previousAttemptAt, Date.now())) return;
 
     autoCompletionLastAttempt.current = {
       operationId: activeOperation.id,
