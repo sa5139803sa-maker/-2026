@@ -157,8 +157,9 @@ DECLARE
   v_actor_label text;
 BEGIN
   IF p_actor_id IS NULL THEN
-    IF session_user <> 'postgres'
-       OR current_setting('water_management.pump_timer_system_actor', true) <> 'pump_timer_worker' THEN
+    IF session_user IS DISTINCT FROM 'postgres'
+       OR current_setting('water_management.pump_timer_system_actor', true)
+          IS DISTINCT FROM 'pump_timer_worker' THEN
       RAISE EXCEPTION 'A NULL queue-event actor is reserved for the trusted timer worker'
         USING ERRCODE = '42501';
     END IF;
@@ -215,8 +216,9 @@ DECLARE
   v_actor_label text;
 BEGIN
   IF p_actor_id IS NULL THEN
-    IF session_user <> 'postgres'
-       OR current_setting('water_management.pump_timer_system_actor', true) <> 'pump_timer_worker' THEN
+    IF session_user IS DISTINCT FROM 'postgres'
+       OR current_setting('water_management.pump_timer_system_actor', true)
+          IS DISTINCT FROM 'pump_timer_worker' THEN
       RAISE EXCEPTION 'A NULL weekly-event actor is reserved for the trusted timer worker'
         USING ERRCODE = '42501';
     END IF;
