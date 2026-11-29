@@ -73,6 +73,7 @@ GRANT EXECUTE ON FUNCTION auth.jwt() TO anon, authenticated;
 \ir ../../migrations/20261109181500_scope_operator_data_access.sql
 \ir ../../migrations/20261109190000_clear_subscriber_operator_on_pump_delete.sql
 \ir ../../migrations/20261109195700_multi_operator_daily_work_reports.sql
+\ir ../../migrations/20261129080000_create_guarded_schedule_exceptions.sql
 
 GRANT USAGE ON SCHEMA public TO service_role;
 GRANT SELECT, UPDATE ON public.profiles TO service_role;
@@ -2751,6 +2752,7 @@ RESET ROLE;
 
 
 \ir daily_queue.sql
+\ir schedule_exceptions.sql
 
 -- Collectors retain their prior pump-level schedule/subscriber visibility, but
 -- they must not inherit the operator/supervisor-only weekly entitlement ledger.
