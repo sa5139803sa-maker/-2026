@@ -342,6 +342,7 @@ DECLARE
   v_version integer;
   v_result jsonb;
   v_operation public.pump_operations%ROWTYPE;
+  v_expected_handover_at timestamptz;
   v_next_item_id uuid;
   v_token uuid;
   v_previous_token uuid;
@@ -421,12 +422,16 @@ BEGIN
     RAISE EXCEPTION 'Starting a queue item did not link its pump operation atomically';
   END IF;
 
-  -- Simulate two real minutes without waiting in CI. Only the test owner can
-  -- alter the persisted start timestamp; the completion RPC remains operator-scoped.
+  -- Simulate an operation that has just reached its persisted two-minute
+  -- target. This exercises foreground completion at the same timer boundary
+  -- used by the background worker, without waiting in CI.
   RESET ROLE;
   UPDATE public.pump_operations
-  SET started_at = clock_timestamp() - interval '2 minutes'
-  WHERE id = v_operation.id;
+  SET planned_minutes = 2,
+      started_at = clock_timestamp() - interval '2 minutes'
+  WHERE id = v_operation.id
+  RETURNING started_at + interval '2 minutes' + interval '3 seconds'
+  INTO v_expected_handover_at;
   SET LOCAL ROLE authenticated;
 
   PERFORM public.complete_pump_operation(v_operation.id);
@@ -459,6 +464,13 @@ BEGIN
          AND auto_advance_at <= clock_timestamp() + interval '3 seconds'
      ) THEN
     RAISE EXCEPTION 'Completion did not persist a three-second auto-advance deadline';
+  END IF;
+
+  IF (SELECT auto_advance_at FROM public.daily_queues WHERE id = v_queue_id)
+     IS DISTINCT FROM v_expected_handover_at THEN
+    RAISE EXCEPTION 'Foreground completion did not align auto-advance to the persisted timer end plus three seconds (expected %, got %)',
+      v_expected_handover_at,
+      (SELECT auto_advance_at FROM public.daily_queues WHERE id = v_queue_id);
   END IF;
 
   v_previous_token := v_token;
