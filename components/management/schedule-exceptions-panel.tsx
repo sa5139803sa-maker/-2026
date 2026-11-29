@@ -192,6 +192,10 @@ export function ScheduleExceptionsPanel({
       setError("أدخل التاريخ بصيغة YYYY-MM-DD.");
       return;
     }
+    if (date < dateInHebron()) {
+      setError("لا يمكن إنشاء استثناء لتاريخ مضى.");
+      return;
+    }
     if (reason.trim().length < 2) {
       setError("اكتب سبب الاستثناء قبل الحفظ.");
       return;
@@ -227,6 +231,10 @@ export function ScheduleExceptionsPanel({
         return;
       }
       if (kind === "skip") {
+        if (currentMinutes < 1 || availableMinutes !== currentMinutes) {
+          setError("لا يمكن تخطي حصة استُهلك جزء منها أو لا يوجد لها رصيد متاح.");
+          return;
+        }
         payload = {
           pumpId,
           kind: "skip",
@@ -236,8 +244,8 @@ export function ScheduleExceptionsPanel({
           reason: reason.trim(),
         };
       } else if (kind === "move") {
-        if (!validDate(targetDate) || targetDate === date) {
-          setError("أدخل تاريخًا مستهدفًا صحيحًا ومختلفًا عن تاريخ الموعد.");
+        if (!validDate(targetDate) || targetDate === date || targetDate < dateInHebron()) {
+          setError("أدخل تاريخًا مستهدفًا صحيحًا وغير ماضٍ ومختلفًا عن تاريخ الموعد.");
           return;
         }
         if (cycleStart(targetDate, weekStartsOn) !== cycleStart(date, weekStartsOn)) {
