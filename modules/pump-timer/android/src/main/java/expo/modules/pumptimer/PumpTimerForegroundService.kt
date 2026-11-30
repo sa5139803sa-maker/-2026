@@ -63,7 +63,7 @@ class PumpTimerForegroundService : Service() {
           .remove(KEY_REMAINING_MS)
           .apply()
         startAsForeground(buildRunningNotification(endAt))
-        scheduleExpiryCheck(endAt)
+        scheduleExpiryCheck(endAt, operationId, startId)
       }
       ACTION_PAUSE -> {
         val operationId = intent.getStringExtra(EXTRA_OPERATION_ID).orEmpty()
@@ -72,6 +72,15 @@ class PumpTimerForegroundService : Service() {
           stopServiceAndClearState(startId)
           return START_NOT_STICKY
         }
+
+        // A delayed pause from an older queue item must never replace a
+        // different timer that is already displayed. An empty service state
+        // may be restored from the authoritative paused operation snapshot.
+        val activeOperationId = preferences().getString(EXTRA_OPERATION_ID, null).orEmpty()
+        if (activeOperationId.isNotBlank() && activeOperationId != operationId) {
+          return START_STICKY
+        }
+
         cancelExpiryCheck()
         preferences().edit()
           .putString(KEY_MODE, MODE_PAUSED)
@@ -103,15 +112,31 @@ class PumpTimerForegroundService : Service() {
    * the foreground notification, avoiding a stale 00:00 service. It does not
    * complete the Supabase operation or advance the queue.
    */
-  private fun scheduleExpiryCheck(endAtEpochMs: Long) {
+  private fun scheduleExpiryCheck(endAtEpochMs: Long, operationId: String, startId: Int) {
     cancelExpiryCheck()
     val check = object : Runnable {
       override fun run() {
+        val prefs = preferences()
+        val activeOperationId = prefs.getString(EXTRA_OPERATION_ID, null).orEmpty()
+        val activeEndAt = prefs.getLong(KEY_END_AT, 0L)
+        val activeMode = prefs.getString(KEY_MODE, null)
+
+        // A callback scheduled for a previous queue item must not clear or
+        // stop a newer session that has already replaced the persisted state.
+        if (activeOperationId != operationId
+          || activeEndAt != endAtEpochMs
+          || activeMode != MODE_RUNNING
+        ) {
+          return
+        }
+
         val remainingMs = endAtEpochMs - System.currentTimeMillis()
         if (remainingMs <= 0L) {
-          preferences().edit().clear().apply()
+          prefs.edit().clear().apply()
           stopForeground(STOP_FOREGROUND_REMOVE)
-          stopSelf()
+          // Stop only if this is still the latest start request for the
+          // service. A newer start command increments startId and survives.
+          stopSelf(startId)
         } else {
           mainHandler.postDelayed(this, minOf(remainingMs, 10_000L))
         }
@@ -132,8 +157,13 @@ class PumpTimerForegroundService : Service() {
       MODE_RUNNING -> {
         val endAt = prefs.getLong(KEY_END_AT, 0L)
         if (endAt > System.currentTimeMillis()) {
+          val operationId = prefs.getString(EXTRA_OPERATION_ID, null).orEmpty()
+          if (operationId.isBlank()) {
+            stopServiceAndClearState(startId)
+            return
+          }
           startAsForeground(buildRunningNotification(endAt))
-          scheduleExpiryCheck(endAt)
+          scheduleExpiryCheck(endAt, operationId, startId)
         } else {
           stopServiceAndClearState(startId)
         }

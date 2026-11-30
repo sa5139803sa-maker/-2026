@@ -714,6 +714,15 @@ export const pumpOperationsRepository = {
     });
   },
 
+  getOperationStatus(organizationId: string, operationId: string) {
+    return supabase
+      .from("pump_operations")
+      .select("id,status")
+      .eq("organization_id", organizationId)
+      .eq("id", operationId)
+      .maybeSingle();
+  },
+
   complete(operationId: string) {
     return supabase.rpc("complete_pump_operation", { p_operation_id: operationId });
   },

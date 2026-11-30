@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/android-timer-alerts
+      - feature/offline-first-foundation
   workflow_dispatch:
 
 permissions:
@@ -62,7 +63,11 @@ jobs:
             echo "Local PumpTimer native module was not autolinked for Android."
             exit 1
           fi
-          echo "PumpTimer native module autolinking verified."
+          if ! grep --fixed-strings --quiet "expo.modules.offlinecrypto.OfflineCryptoModule" /tmp/expo-android-modules.txt; then
+            echo "Local OfflineCrypto native module was not autolinked for Android."
+            exit 1
+          fi
+          echo "PumpTimer and OfflineCrypto native modules autolinking verified."
 
       - name: Verify Android foreground-service manifest
         shell: bash
@@ -83,7 +88,72 @@ jobs:
 
       - name: Assemble Android debug APK
         working-directory: android
-        run: ./gradlew --no-daemon assembleDebug
+        run: ./gradlew --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a assembleDebug
+
+      - name: Verify APK targets Android phone ABIs only
+        shell: bash
+        run: |
+          apk="android/app/build/outputs/apk/debug/app-debug.apk"
+          entries="$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" { print $2 }' | sort -u | tr '\n' ' ')"
+          echo "Native ABIs: $entries"
+          if [[ " $entries " != *" arm64-v8a "* ]]; then
+            echo "The APK is missing arm64-v8a support."
+            exit 1
+          fi
+          if [[ " $entries " != *" armeabi-v7a "* ]]; then
+            echo "The APK is missing armeabi-v7a support."
+            exit 1
+          fi
+          if [[ " $entries " == *" x86 "* || " $entries " == *" x86_64 "* ]]; then
+            echo "The phone APK unexpectedly contains emulator-only ABIs."
+            exit 1
+          fi
+          echo "Phone ABI packaging verified."
+
+      - name: Verify package version and signing identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="android/app/build/outputs/apk/debug/app-debug.apk"
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$sdk_root" ]]; then
+            echo "Android SDK root is unavailable."
+            exit 1
+          fi
+          build_tools="$(find "$sdk_root/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          aapt="$build_tools/aapt"
+          apksigner="$build_tools/apksigner"
+          if [[ ! -x "$aapt" || ! -x "$apksigner" ]]; then
+            echo "Android build-tools aapt/apksigner are unavailable."
+            exit 1
+          fi
+
+          badging="$("$aapt" dump badging "$apk")"
+          expected_package="com.anonymous.boltexponativewind"
+          expected_version_code="2"
+          if ! grep --fixed-strings --quiet "package: name='$expected_package' versionCode='$expected_version_code'" <<< "$badging"; then
+            echo "APK package/version mismatch. Expected $expected_package versionCode $expected_version_code."
+            grep "^package:" <<< "$badging" || true
+            exit 1
+          fi
+
+          # apksigner may emit verification details on stderr on some build-tools versions.
+          certs="$("$apksigner" verify --print-certs "$apk" 2>&1)"
+          expected_cert="fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c"
+          actual_cert="$(sed -nE 's/.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*/\1/ip' <<< "$certs" | head -n 1 | tr '[:upper:]' '[:lower:]')"
+          if [[ -z "$actual_cert" ]]; then
+            echo "Could not read the APK signing certificate from apksigner output:"
+            printf '%s\n' "$certs"
+            exit 1
+          fi
+          if [[ "$actual_cert" != "$expected_cert" ]]; then
+            echo "APK signing certificate changed; refusing to publish an update-incompatible artifact."
+            echo "Expected certificate SHA-256: $expected_cert"
+            echo "Actual certificate SHA-256:   $actual_cert"
+            exit 1
+          fi
+          echo "APK package, versionCode, and signing certificate verified."
+          echo "Signer certificate SHA-256: $actual_cert"
 
       - name: Upload APK for physical-device verification
         uses: actions/upload-artifact@v4

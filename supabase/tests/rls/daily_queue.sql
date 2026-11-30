@@ -1,6 +1,7 @@
 -- Persistent daily queue integration coverage. This file is included by
 -- tenant_isolation.sql inside the same rollback-only PostgreSQL transaction.
 
+
 DO $activate_queue_test_schedule$
 DECLARE
   v_today date := (clock_timestamp() AT TIME ZONE 'Asia/Hebron')::date;
@@ -26,8 +27,13 @@ BEGIN
     v_source_weekday, 20, 15
   );
 
+  -- Anchor this fixture's weekly cycle to the actual local test day. That
+  -- makes the following +1/+3 day transfer cases valid on every weekday,
+  -- while queue-generation and add-item guards still see today's real date.
   UPDATE public.weekly_schedules
-  SET status = 'active'
+  SET effective_from = v_today - 7,
+      week_starts_on = v_weekday,
+      status = 'active'
   WHERE id = '50000000-0000-4000-8000-000000000001';
 END;
 $activate_queue_test_schedule$;
@@ -165,8 +171,9 @@ BEGIN
   SELECT weekly_cycle_start INTO v_source_date
   FROM public.daily_queues
   WHERE id = v_queue_id;
-  v_source_date := v_source_date
-    + ((extract(isodow FROM v_today)::integer % 7));
+  -- The fixture's weekly cycle starts on the actual test day, so the
+  -- secondary allocation is always the following local calendar day.
+  v_source_date := v_source_date + 1;
 
   SELECT a.id, a.weekly_entitlement_cycle_id
   INTO v_source_allocation_id, v_cycle_id
@@ -342,6 +349,7 @@ DECLARE
   v_version integer;
   v_result jsonb;
   v_operation public.pump_operations%ROWTYPE;
+  v_expected_handover_at timestamptz;
   v_next_item_id uuid;
   v_token uuid;
   v_previous_token uuid;
@@ -421,12 +429,16 @@ BEGIN
     RAISE EXCEPTION 'Starting a queue item did not link its pump operation atomically';
   END IF;
 
-  -- Simulate two real minutes without waiting in CI. Only the test owner can
-  -- alter the persisted start timestamp; the completion RPC remains operator-scoped.
+  -- Simulate an operation that has just reached its persisted two-minute
+  -- target. This exercises foreground completion at the same timer boundary
+  -- used by the background worker, without waiting in CI.
   RESET ROLE;
   UPDATE public.pump_operations
-  SET started_at = clock_timestamp() - interval '2 minutes'
-  WHERE id = v_operation.id;
+  SET planned_minutes = 2,
+      started_at = clock_timestamp() - interval '2 minutes'
+  WHERE id = v_operation.id
+  RETURNING started_at + interval '2 minutes' + interval '3 seconds'
+  INTO v_expected_handover_at;
   SET LOCAL ROLE authenticated;
 
   PERFORM public.complete_pump_operation(v_operation.id);
@@ -459,6 +471,13 @@ BEGIN
          AND auto_advance_at <= clock_timestamp() + interval '3 seconds'
      ) THEN
     RAISE EXCEPTION 'Completion did not persist a three-second auto-advance deadline';
+  END IF;
+
+  IF (SELECT auto_advance_at FROM public.daily_queues WHERE id = v_queue_id)
+     IS DISTINCT FROM v_expected_handover_at THEN
+    RAISE EXCEPTION 'Foreground completion did not align auto-advance to the persisted timer end plus three seconds (expected %, got %)',
+      v_expected_handover_at,
+      (SELECT auto_advance_at FROM public.daily_queues WHERE id = v_queue_id);
   END IF;
 
   v_previous_token := v_token;

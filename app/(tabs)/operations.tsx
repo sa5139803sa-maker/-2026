@@ -13,6 +13,7 @@ import {
 } from "react-native";
 import { CheckCircle2, Clock3, Droplets, Pause, Play, Plus, RefreshCw, Waves } from "lucide-react-native";
 import { loadAlertSettings, type AlertSettings } from "@/lib/alerts/settings";
+import { COMPLETION_RETRY_DELAY_MS, isCompletionRetryDue } from "@/lib/alerts/completion-retry";
 import {
   pausePersistentPumpTimerNotification,
   resumePersistentPumpTimerNotification,
@@ -212,6 +213,10 @@ function OperationsScreenContent() {
   const [weeklyTransferReason, setWeeklyTransferReason] = useState("");
   const [weeklyTransferTargetDate, setWeeklyTransferTargetDate] = useState(localOperationDate());
   const autoAdvanceInFlight = useRef<string | null>(null);
+  const autoCompletionLastAttempt = useRef<{ operationId: string; at: number } | null>(null);
+  const completionRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const completionRetryOperationId = useRef<string | null>(null);
+  const [completionRetryTick, setCompletionRetryTick] = useState(0);
   const [alertSettings, setAlertSettings] = useState<AlertSettings | null>(null);
   const [pauseReason, setPauseReason] = useState("");
   const [extensionMinutes, setExtensionMinutes] = useState("5");
@@ -915,18 +920,64 @@ function OperationsScreenContent() {
     setBusy(true);
     setError(null);
     setNotice(null);
-    const { error: actionError } = action === "pause_pump_operation"
-      ? await pumpOperationsRepository.pause(activeOperation.id, pauseReason.trim())
-      : action === "resume_pump_operation"
-        ? await pumpOperationsRepository.resume(
+    let actionError: { code?: string; message?: string } | null = null;
+    try {
+      const actionResult = action === "pause_pump_operation"
+        ? await pumpOperationsRepository.pause(activeOperation.id, pauseReason.trim())
+        : action === "resume_pump_operation"
+          ? await pumpOperationsRepository.resume(
+            activeOperation.id,
+            resumePowerSourceId || activeOperation.last_power_source_id || "",
+          )
+          : await pumpOperationsRepository.complete(activeOperation.id);
+      actionError = actionResult.error;
+    } catch (requestError) {
+      // Supabase may reject the promise on transport/runtime failures instead
+      // of returning an { error } result. Treat those like transient RPC errors
+      // so completion keeps its bounded retry path and the UI never gets stuck.
+      actionError = {
+        message: requestError instanceof Error ? requestError.message : String(requestError),
+      };
+    }
+    // The database timer worker may complete the operation just before
+    // this foreground RPC reaches PostgreSQL. A P0002 is successful only
+    // when a fresh read confirms this exact operation is already completed.
+    if (
+      action === "complete_pump_operation"
+      && actionError?.code === "P0002"
+      && organizationId
+    ) {
+      try {
+        const persistedResult = await pumpOperationsRepository.getOperationStatus(
+          organizationId,
           activeOperation.id,
-          resumePowerSourceId || activeOperation.last_power_source_id || "",
-        )
-        : await pumpOperationsRepository.complete(activeOperation.id);
+        );
+        if (!persistedResult.error && persistedResult.data?.status === "completed") {
+          actionError = null;
+        }
+      } catch (reconcileError) {
+        console.warn("Could not reconcile a completion already processed by the server worker.", reconcileError);
+      }
+    }
+
     if (actionError) {
       console.error("pump operation state change failed", action, actionError);
       setError(friendlyError(actionError));
+      if (action === "complete_pump_operation" && activeOperation.status === "running") {
+        if (completionRetryTimer.current) clearTimeout(completionRetryTimer.current);
+        completionRetryOperationId.current = activeOperation.id;
+        completionRetryTimer.current = setTimeout(() => {
+          completionRetryTimer.current = null;
+          completionRetryOperationId.current = null;
+          setCompletionRetryTick((tick) => tick + 1);
+        }, COMPLETION_RETRY_DELAY_MS);
+      }
     } else {
+      if (action === "complete_pump_operation" && completionRetryTimer.current) {
+        clearTimeout(completionRetryTimer.current);
+        completionRetryTimer.current = null;
+        completionRetryOperationId.current = null;
+      }
       try {
         if (action === "pause_pump_operation") {
           await pausePersistentPumpTimerNotification(activeOperation);
@@ -956,7 +1007,14 @@ function OperationsScreenContent() {
       await loadPumpData();
     }
     setBusy(false);
-  }, [activeOperation, busy, loadPumpData, pauseReason, resumePowerSourceId]);
+  }, [
+    activeOperation,
+    busy,
+    loadPumpData,
+    organizationId,
+    pauseReason,
+    resumePowerSourceId,
+  ]);
 
   const reloadSurveySeed = async (date: string, requestedOperatorId?: string) => {
     if (!organizationId || !selectedPumpId) return;
@@ -1265,19 +1323,43 @@ function OperationsScreenContent() {
     setBusy(false);
   };
 
-  const autoCompletedOperationId = useRef<string | null>(null);
   useEffect(() => {
     if (
       !activeOperation ||
       activeOperation.status !== "running" ||
       remainingSeconds > 0 ||
-      busy ||
-      autoCompletedOperationId.current === activeOperation.id
+      busy
     ) return;
 
-    autoCompletedOperationId.current = activeOperation.id;
+    // Retry transient completion failures while the app is active. A failed RPC
+    // must not permanently suppress completion for this operation.
+    const previousAttempt = autoCompletionLastAttempt.current;
+    const previousAttemptAt = previousAttempt?.operationId === activeOperation.id
+      ? previousAttempt.at
+      : null;
+    if (!isCompletionRetryDue(previousAttemptAt, Date.now())) return;
+
+    autoCompletionLastAttempt.current = {
+      operationId: activeOperation.id,
+      at: Date.now(),
+    };
     void runAction("complete_pump_operation");
-  }, [activeOperation, remainingSeconds, busy, runAction]);
+  }, [activeOperation, remainingSeconds, busy, runAction, completionRetryTick]);
+
+  useEffect(() => () => {
+    if (completionRetryTimer.current) clearTimeout(completionRetryTimer.current);
+    completionRetryOperationId.current = null;
+  }, []);
+
+  useEffect(() => {
+    if (
+      activeOperation?.status === "running" &&
+      completionRetryOperationId.current === activeOperation.id
+    ) return;
+    if (completionRetryTimer.current) clearTimeout(completionRetryTimer.current);
+    completionRetryTimer.current = null;
+    completionRetryOperationId.current = null;
+  }, [activeOperation?.id, activeOperation?.status]);
 
   const activeStatus = activeOperation?.status === "paused" ? "متوقف مؤقتًا" : "قيد التشغيل";
 

@@ -3,18 +3,19 @@ import * as Application from "expo-application";
 import * as IntentLauncher from "expo-intent-launcher";
 import * as Notifications from "expo-notifications";
 import type { AlertSettings } from "@/lib/alerts/settings";
-import {
-  getHandoverAlertWindow,
-  getOperationNotificationSchedule,
-  HANDOVER_WARNING_WINDOW_MS,
-} from "@/lib/alerts/timing-rules";
+import { getOperationNotificationSchedule } from "@/lib/alerts/timing-rules";
 import type { DailyQueue, PumpOperation } from "@/lib/repositories/pump-operations";
 
 type NativeAlertKind = "minute" | "handover";
-const CHANNEL_VERSION = "v1";
+const CHANNEL_VERSION: Record<NativeAlertKind, string> = {
+  minute: "v1",
+  // Android notification channels are immutable after creation. Use a new
+  // channel identity so upgrades receive the bundled five-second audio.
+  handover: "v2",
+};
 const CHANNELS: Record<NativeAlertKind, { name: string; sound: string }> = {
   minute: { name: "تنبيه بقاء دقيقة", sound: "minute_warning.wav" },
-  handover: { name: "تنبيه نهاية التعبئة والانتقال", sound: "handover_warning.wav" },
+  handover: { name: "تنبيه نهاية التعبئة والانتقال", sound: "handover_combined.wav" },
 };
 const syncQueues = new Map<string, Promise<void>>();
 
@@ -29,7 +30,7 @@ function serializeSync(key: string, task: () => Promise<void>) {
 }
 
 function channelId(kind: NativeAlertKind, vibrate: boolean) {
-  return "water-timer-" + kind + "-" + CHANNEL_VERSION + "-" + (vibrate ? "vibrate" : "quiet");
+  return "water-timer-" + kind + "-" + CHANNEL_VERSION[kind] + "-" + (vibrate ? "vibrate" : "quiet");
 }
 
 async function ensureChannel(kind: NativeAlertKind, vibrate: boolean) {
@@ -197,20 +198,22 @@ export async function syncPumpTimerNotifications(
       );
     }
 
-    // This is a fallback reminder only. It cannot complete the server operation.
-    if (settings.handover.enabled && timing.endReminderAt) {
+    // Schedule before the predicted fill end: this single five-second
+    // bundled sound starts two seconds before endAt and continues through
+    // the complete three-second transition delay.
+    if (settings.handover.enabled && timing.handoverAlertAt) {
       await scheduleAlert(
         "handover",
-        timing.endReminderAt,
-        "انتهت مدة التعبئة المحددة",
-        "افتح التطبيق للتحقق من تسجيل نهاية الدور ومزامنة الطابور التالي.",
+        timing.handoverAlertAt,
+        "تنبيه نهاية التعبئة والانتقال",
+        "يبدأ التنبيه قبل انتهاء التعبئة بثانيتين، ويستمر خلال مهلة الانتقال التلقائي البالغة ثلاث ثوانٍ.",
         settings.handover.vibrate,
         {
           alertScope: "pump-operation",
-          alertKind: "end-reminder",
+          alertKind: "handover",
           operationId: active.id,
           pumpId,
-          scheduledAt: String(timing.endReminderAt),
+          scheduledAt: String(timing.handoverAlertAt),
         },
       );
     }
@@ -219,38 +222,15 @@ export async function syncPumpTimerNotifications(
 
 export async function syncQueueHandoverNotification(
   pumpId: string,
-  queue: DailyQueue | null,
-  settings: AlertSettings,
+  _queue: DailyQueue | null,
+  _settings: AlertSettings,
 ) {
   if (Platform.OS !== "android" || !pumpId) return;
+  // The unified alert is scheduled ahead of the known operation end. Remove
+  // any legacy post-completion transition reminders to prevent duplicate sound.
   return serializeSync("queue:" + pumpId, async () => {
     await cancelScheduledMatching((data) =>
       data.alertScope === "pump-handover" && data.pumpId === pumpId,
-    );
-    if (!queue || !settings.handover.enabled || !queue.auto_advance_token || !queue.auto_advance_at) return;
-    if (!(await hasNotificationPermission())) return;
-
-    const now = Date.now();
-    const deadline = new Date(queue.auto_advance_at).getTime();
-    const window = getHandoverAlertWindow(deadline, now);
-    if (!window || window.durationMs < HANDOVER_WARNING_WINDOW_MS) return;
-    const triggerAt = deadline - HANDOVER_WARNING_WINDOW_MS;
-    if (triggerAt <= now) return;
-
-    await scheduleAlert(
-      "handover",
-      triggerAt,
-      "تنبيه الانتقال إلى الدور التالي",
-      "بقيت ثانيتان على نهاية مهلة الانتقال المحفوظة في الطابور.",
-      settings.handover.vibrate,
-      {
-        alertScope: "pump-handover",
-        alertKind: "handover",
-        pumpId,
-        queueId: queue.id,
-        token: queue.auto_advance_token,
-        scheduledAt: String(triggerAt),
-      },
     );
   });
 }

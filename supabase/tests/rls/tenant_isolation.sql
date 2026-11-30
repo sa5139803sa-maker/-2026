@@ -73,6 +73,7 @@ GRANT EXECUTE ON FUNCTION auth.jwt() TO anon, authenticated;
 \ir ../../migrations/20261109181500_scope_operator_data_access.sql
 \ir ../../migrations/20261109190000_clear_subscriber_operator_on_pump_delete.sql
 \ir ../../migrations/20261109195700_multi_operator_daily_work_reports.sql
+\ir ../../migrations/20261129210000_add_system_pump_timer_worker.sql
 
 GRANT USAGE ON SCHEMA public TO service_role;
 GRANT SELECT, UPDATE ON public.profiles TO service_role;
@@ -4046,6 +4047,10 @@ BEGIN
 END;
 $branch_delete_behavior$;
 
+-- Exercise the system timer while tenant A and its pump still exist. The
+-- included fixture removes its queue/operation rows before the pump teardown.
+\ir pump_timer_system_worker.sql
+
 -- Deleting a pump clears branch_id before the existing pump FK clears pump_id.
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
@@ -4197,6 +4202,7 @@ BEGIN
   END IF;
 END;
 $tenant_fk_indexes$;
+
 
 SET CONSTRAINTS ALL IMMEDIATE;
 \if :{?PERSIST_CONCURRENCY_FIXTURES}

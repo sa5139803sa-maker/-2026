@@ -36,7 +36,8 @@
           "defaultChannel": "water-operation-alerts",
           "sounds": [
             "./assets/alerts/minute_warning.wav",
-            "./assets/alerts/handover_warning.wav"
+            "./assets/alerts/handover_warning.wav",
+            "./assets/alerts/handover_combined.wav"
           ]
         }
       ],
@@ -46,6 +47,8 @@
       "typedRoutes": true
     },
     "android": {
+      "package": "com.anonymous.boltexponativewind",
+      "versionCode": 2,
       "permissions": [
         "SCHEDULE_EXACT_ALARM"
       ]
