@@ -137,14 +137,23 @@ jobs:
             exit 1
           fi
 
-          certs="$("$apksigner" verify --print-certs "$apk")"
+          # apksigner may emit verification details on stderr on some build-tools versions.
+          certs="$("$apksigner" verify --print-certs "$apk" 2>&1)"
           expected_cert="fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c"
-          if ! grep --fixed-strings --ignore-case --quiet "Signer #1 certificate SHA-256 digest: $expected_cert" <<< "$certs"; then
+          actual_cert="$(sed -nE 's/.*Signer #1 certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*/\\1/ip' <<< "$certs" | head -n 1 | tr '[:upper:]' '[:lower:]')"
+          if [[ -z "$actual_cert" ]]; then
+            echo "Could not read the APK signing certificate from apksigner output:"
+            printf '%s\\n' "$certs"
+            exit 1
+          fi
+          if [[ "$actual_cert" != "$expected_cert" ]]; then
             echo "APK signing certificate changed; refusing to publish an update-incompatible artifact."
-            grep "Signer #1 certificate" <<< "$certs" || true
+            echo "Expected certificate SHA-256: $expected_cert"
+            echo "Actual certificate SHA-256:   $actual_cert"
             exit 1
           fi
           echo "APK package, versionCode, and signing certificate verified."
+          echo "Signer certificate SHA-256: $actual_cert"
 
       - name: Upload APK for physical-device verification
         uses: actions/upload-artifact@v4
