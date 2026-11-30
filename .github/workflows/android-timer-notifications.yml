@@ -140,10 +140,10 @@ jobs:
           # apksigner may emit verification details on stderr on some build-tools versions.
           certs="$("$apksigner" verify --print-certs "$apk" 2>&1)"
           expected_cert="fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c"
-          actual_cert="$(sed -nE 's/.*Signer #1 certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*/\\1/ip' <<< "$certs" | head -n 1 | tr '[:upper:]' '[:lower:]')"
+          actual_cert="$(sed -nE 's/.*Signer #1 certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64}).*/\1/ip' <<< "$certs" | head -n 1 | tr '[:upper:]' '[:lower:]')"
           if [[ -z "$actual_cert" ]]; then
             echo "Could not read the APK signing certificate from apksigner output:"
-            printf '%s\\n' "$certs"
+            printf '%s\n' "$certs"
             exit 1
           fi
           if [[ "$actual_cert" != "$expected_cert" ]]; then
